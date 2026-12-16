@@ -1,228 +1,404 @@
-# 03 — CRC Cards: Graph-Based Experimenters' Notebook
+# 03 — CRC Cards: Experiment Notebook
+
+These cards describe the classes in the delivered code (back end `back-end/src/`, TypeScript). Each responsibility is traced to Prof. Loke's interview requirements (R1–R18, see `01_problem_brief.md`), the domain invariants (I1–I9, same document) and the use cases UC-01 to UC-07 (`02_use_cases.md`). Team additions are marked **(T)**.
 
 ## Stereotypes
 
-| Stereotype | Meaning |
-|---|---|
-| **Information Holder** | Knows and protects data, and enforces its own invariants. |
-| **Structurer** | Maintains relationships between objects. |
-| **Service Provider** | Does work on request and holds little state. |
-| **Interfacer** | Connects the domain to an external system (here, the file system). |
-| **Controller / Coordinator** | Directs a use case by delegating to other objects. |
+| Stereotype                   | Meaning                                                                |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| **Information Holder**       | Knows and protects data, and enforces its own invariants.              |
+| **Structurer**               | Maintains the relationships between objects.                           |
+| **Service Provider**         | Does work on request and holds little state.                           |
+| **Interfacer**               | Connects the domain to an outside system (files on disk, MySQL, HTTP). |
+| **Controller / Coordinator** | Directs a use case by delegating to other objects.                     |
 
-## Class Overview
+## Class overview
 
-| # | Class | Stereotype | Layer |
-|---|---|---|---|
-| 1 | `ExperimentNode` | Information Holder (+ state machine) | `src/domain/node.py` |
-| 2 | `ResultCard` (abstract) with `MetricCard` and `TableCard` | Information Holder | `src/domain/results.py` |
-| 3 | `ExperimentGraph` | Structurer | `src/domain/graph.py` |
-| 4 | `NodeStorageRepository` | Interfacer / Service Provider | `src/domain/repository.py` |
-| 5 | `GraphSearchEngine` | Service Provider | `src/domain/search.py` |
-| 6 | `GraphExporter` | Service Provider | `src/domain/exporter.py` |
-| 7 | `NotebookService` | Controller / Coordinator (facade) | `src/domain/notebook_service.py` |
+Twelve cards, in four layers. Every card is a `class` in the code (see `04_class_diagram.md`, "Class diagram vs classes in code"):
 
-**Supporting types (not counted as core classes):**
+- **Domain** (cards 1–6): pure logic, no database or HTTP.
+- **Persistence** (cards 7–8).
+- **Application** (cards 9–10).
+- **Boundary** (cards 11–12).
 
-- Enums `NodeStatus`, `ExportFormat`, `CompareOp` (`enums.py`)
-- Value objects `SearchQuery`, `FilterCriterion` (`search.py`)
-- Exceptions under `NotebookError` (`errors.py`)
+| #   | Class                            | Stereotype                       | File                                        | Prof. Loke                   |
+| --- | -------------------------------- | -------------------------------- | ------------------------------------------- | ---------------------------- |
+| 1   | `ExperimentNode`                 | Information Holder               | `domain/ExperimentNode.ts`                  | R5, R7, R8, R9, R12, R13     |
+| 2   | `StateMachine`                   | Information Holder (rules table) | `domain/stateMachine.ts`                    | R10, R11                     |
+| 3   | `ExperimentGraph`                | Structurer                       | `domain/ExperimentGraph.ts`                 | R4, R9, R15, R16             |
+| 4   | `ParameterDiff`                  | Service Provider                 | `domain/ParameterDiff.ts`                   | R9                           |
+| 5   | `GraphSearchEngine`              | Service Provider                 | `domain/GraphSearchEngine.ts`               | R17                          |
+| 6   | `DomainError` and its subclasses | Information Holder               | `domain/errors.ts`                          | (supports all rules)         |
+| 7   | `NodeStorageRepository`          | Interfacer / Service Provider    | `domain/NodeStorageRepository.ts`           | R2, R3                       |
+| 8   | `GraphStore`                     | Interfacer                       | `services/graphStore.ts`                    | R2, R4                       |
+| 9   | `ExperimentService`              | Controller / Coordinator         | `services/experimentService.ts`             | R6, R14, R15, UC-01 to UC-07 |
+| 10  | `ProjectService`                 | Controller / Coordinator         | `services/projectService.ts`                | R3, R4                       |
+| 11  | `Workspace`                      | Interfacer                       | `middleware/workspace.ts`                   | R18                          |
+| 12  | REST routes and `ErrorHandler`   | Interfacer (boundary)            | `routes/*.ts`, `middleware/errorHandler.ts` | (all)                        |
+
+**Supporting types (not counted as classes):**
+
+- `NodeStatus`: `PLANNED`, `IN_PROGRESS`, `COMPLETED`, `PAUSED`, `ABANDONED`.
+- `Parameters`, `Metrics`, `ResultTable`, `TextAttachment` (`domain/types.ts`).
+- `NodePatch`, `BranchOverrides`, `TransitionResult` (`domain/ExperimentNode.ts`).
+- `ExperimentJSON` (`services/graphStore.ts`), `ProjectSummary` (`services/projectService.ts`).
+- `SearchQuery`, `SearchHit`, `CompareOp` (`domain/GraphSearchEngine.ts`).
+- `ids.ts`: `newId()` and `formatCode()` → `exp-001`, `exp-002`, …
 
 ---
 
-## 1. ExperimentNode — *Information Holder*
+## 1. ExperimentNode — _Information Holder_
+
+One experiment (one node of the tree).
 
 **Responsibilities**
 
-- Know its identity and metadata:
-  - `node_id`, `title`, `version`, `seed`, `experimenter`, `notes`;
-  - the timestamps `created_at`, `started_at`, `ended_at`, `updated_at`.
-- Know its user-defined `parameters` (`dict[str, Any]`, with no fixed keys or count).
-- Know its result cards (`list[ResultCard]`) and whether any exist (`has_results()`).
-- Know its lineage ids (`parent_ids`, `child_ids`). The graph maintains these.
-- Own the **lifecycle state machine**: `start()`, `complete()`, `finish()`, `abandon()`, `resume()`.
-- Enforce the state guards:
-  - an experimenter is required to start or resume (INV-04);
-  - results are required to complete (INV-05);
-  - no results while PLANNED (INV-03);
-  - only ABANDONED can be resumed (INV-07);
-  - a COMPLETED node keeps at least one card (INV-05).
-- Validate edits: a non-empty title (INV-02) and valid parameter keys and values (INV-13).
-- Keep `ended_at` fixed during edits and refresh `updated_at` (INV-10).
-- Create a branched child that holds a deep copy of its parameters (`branch_child()`, INV-08).
+- **Know its identity:** `id` and the readable `code` (`exp-001`).
+- **Know its metadata (R5):**
+  - `title`, `algorithm`, `version`, `seed`;
+  - `assignee` (person in charge, R6);
+  - the dates `createdAt`, `executedAt`, `completedAt`;
+  - `progress` (0–100, optional).
+- **Know its parameters** (`Parameters`). Any names, any number, and values that are text, number or true/false (R1).
+- **Know its results:**
+  - metrics (`Metrics`): the built-in `accuracy`, `f1` and `auc`, plus any other numeric metric such as `loss` (R7);
+  - `interim`: whether the metrics are still interim (during the run) or final;
+  - free tables (`ResultTable`: title, columns, rows) and text attachments (`TextAttachment`: title, content). There are no images (R8);
+  - free-text `notes`.
+- **Report whether it has results** (`hasMetrics`).
+- **Know its lineage** (`parentIds`, `childIds`). `ExperimentGraph` keeps these consistent.
+- **Change status only through `transitionTo()`:**
+  - ask `StateMachine` whether the move is allowed; if not, throw `IllegalTransitionError` (I1, R10, R11);
+  - completing with no metric gives **Abandoned** instead of Completed, with the notice `NO_RESULTS_ABANDONED` (I2, R12);
+  - set `executedAt` the first time it goes to In Progress; later resumes do not overwrite it (I7);
+  - on Completed, set `completedAt`, set progress to 100, and mark the metrics as final.
+- **Edit fields through `updateFields()`:**
+  - allowed in **every** status, including Completed (I8, R13);
+  - reject an empty title (I5);
+  - reject a metric value that is not a finite number (I5);
+  - reject progress outside 0–100 (I5);
+  - reject any change to `status` (status only changes through `transitionTo()`);
+  - reject any change to `completedAt` (`CompletedAtLockedError`, I7).
+- **Create a branched child through `branchChild()`** (I3, R9):
+  - the child starts as **Planned**;
+  - it gets a deep copy of the parent's parameters, seed, version, algorithm and assignee, and any overrides are applied on top;
+  - results and notes are **not** copied;
+  - later changes to the parent do not affect the child.
+- **Give a plain copy of all its fields** (`toProps()`) for saving and exporting.
 
 **Collaborators**
 
-- `ResultCard` (contains them)
+- `StateMachine`
+- `IllegalTransitionError`, `CompletedAtLockedError`, `DomainValidationError`
+
+---
+
+## 2. StateMachine — _Information Holder (rules table)_
+
+The lifecycle Prof. Loke described, as one table.
+
+**Responsibilities**
+
+- **Know the five statuses** (R10).
+- **Know the allowed moves:**
+
+| From        | Allowed to                   |
+| ----------- | ---------------------------- |
+| Planned     | In Progress, Abandoned       |
+| In Progress | Completed, Paused, Abandoned |
+| Paused      | In Progress, Abandoned       |
+| Abandoned   | In Progress                  |
+| Completed   | (none, final)                |
+
+- **Allow Paused and Abandoned to go back to In Progress** (R11).
+- **Answer whether a move is allowed** (`StateMachine.canTransition()`) and **list the next moves** for the status buttons (`StateMachine.allowedTransitions()`). The table itself is `StateMachine.TRANSITIONS`.
+- **Never delete or time out an experiment.** No status change happens automatically (R14).
+
+**Collaborators**
+
 - `NodeStatus`
-- Errors: `InvalidStateError`, `ExperimenterRequiredError`, `ResultsRequiredError`, `InvalidFieldError`
 
 ---
 
-## 2. ResultCard (abstract) → MetricCard, TableCard — *Information Holder*
+## 3. ExperimentGraph — _Structurer_
 
-### ResultCard
-
-**Responsibilities**
-
-- Know `card_id`, `title` and its `kind` (`"metric"` / `"table"`).
-- Report whether it is empty (`is_empty()`).
-- Turn itself into a plain dict for YAML (`to_dict()`).
-- Rebuild the right subclass from a dict (`ResultCard.from_dict()` factory).
-
-**Collaborators:** `MetricCard`, `TableCard`
-
-### MetricCard
+All experiments of one project and the parent-child links between them.
 
 **Responsibilities**
 
-- Know named numeric metrics (`dict[str, float]`).
-- Offer the built-in names `accuracy`, `f1` and `auc`. Any other name is also allowed.
-- Reject empty metric sets and non-numeric values (INV-11).
-- Return a metric by name (`get_metric()`).
-
-**Collaborators:** `InvalidFieldError`
-
-### TableCard
-
-**Responsibilities**
-
-- Know the free-form `columns` and `rows`.
-- Reject a table with no columns and rows whose length differs from the number of columns (INV-11).
-- Append rows (`add_row()`).
-
-**Collaborators:** `InvalidFieldError`
-
----
-
-## 3. ExperimentGraph — *Structurer*
-
-**Responsibilities**
-
-- Hold all nodes of one project, indexed by `node_id`. There is no size limit.
-- Add a node and look one up (`add_node()`, `get_node()` → `NodeNotFoundError`).
-- Create parent → child edges and keep each node's `parent_ids` and `child_ids` consistent (`link()`, `unlink()`).
-- **Reject cycles and self-loops** (`would_create_cycle()`, `CycleDetectedError`, INV-01).
-- Branch a child from a parent, add it and link it (`branch()`).
-- Return roots, all nodes, and the subtree under a node in topological order (`roots()`, `all_nodes()`, `subtree()`).
-- Remove a node. Reject it if the node has children, unless `cascade=True`. Clean up the edges and return the removed ids (`remove_node()`, INV-09).
-- Produce Mermaid flowchart text (`to_mermaid()`):
-  - each node is coloured by status (`classDef`) and labelled with its title and date;
-  - optional search highlighting;
-  - click callbacks.
+- **Hold every node of one project**, indexed by `id`. There is no fixed limit on the number of experiments (R4).
+- **Rebuild consistent links** when it is created: `parentIds` is the source of truth, `childIds` is rebuilt from it, and unknown or self parents are dropped.
+- **Add a node and find nodes:**
+  - `addNode()`;
+  - `get()`, which throws `NodeNotFoundError` if the node is missing;
+  - `find()`, `has()`, `all()`, `size`.
+- **Link a parent to a child** and keep both sides consistent (`link()`, `unlink()`, R9).
+- **Reject a link that would create a cycle**, and a node linked to itself (`wouldCreateCycle()`, `CycleDetectedError`, I4).
+- **Answer lineage questions:**
+  - `roots()`: the baseline experiments;
+  - `primaryParent()`: the parent a branch came from;
+  - `ancestors()`, `descendants()`: used to download one branch (R15) and to draw the tree and graph (R16).
+- **Remove a node** with every link that touches it. Its children are kept and become roots if they have no other parent (`removeNode()`, I9, (T)).
 
 **Collaborators**
 
 - `ExperimentNode`
-- `NodeStatus`
-- Errors: `CycleDetectedError`, `NodeNotFoundError`, `HasChildrenError`
+- `CycleDetectedError`, `NodeNotFoundError`
 
 ---
 
-## 4. NodeStorageRepository — *Interfacer / Service Provider*
+## 4. ParameterDiff — _Service Provider_
+
+Shows which parameters a branch inherited and which it changed.
 
 **Responsibilities**
 
-- Know the project folder (`project_dir`) and the nodes folder (`nodes_dir`). Create them if they are missing (PR-01).
-- Know the file path for a node id (`node_path()`, PR-02).
-- Save one node as a `.md` file:
-  - YAML frontmatter via `yaml.safe_dump`, holding metadata, parameters, results and `parent_ids`;
-  - the Markdown body holds `notes` (`save()`, PR-03).
-- Delete a node file (`delete()`, PR-06).
-- Load every `.md` file, parse it with `yaml.safe_load`, rebuild the nodes and result cards, and **rebuild `child_ids` from `parent_ids`** into a new `ExperimentGraph` (`load_graph()`, PR-04, PR-09).
-- Never apply lifecycle rules. It only converts between objects and text.
+- **Compare a child's parameters with its parent's** (`ParameterDiff.compare()`) and label each one:
+  - `inherited`: same value as the parent;
+  - `changed`: same name, different value;
+  - `new`: not in the parent.
+- **Return nothing for a root experiment**, which has no parent.
+- **Never change any node** (read only).
+
+This makes parameter inheritance (R9) visible on the detail page.
 
 **Collaborators**
 
-- `ExperimentNode`, `ResultCard`, `ExperimentGraph`
-- File system, PyYAML
+- `Parameters`
 
 ---
 
-## 5. GraphSearchEngine — *Service Provider*
+## 5. GraphSearchEngine — _Service Provider_
+
+Keyword search with optional filters (R17).
 
 **Responsibilities**
 
-- Run a `SearchQuery` against a graph and return the matching nodes (`search()`).
-- Match keywords case-insensitively against `notes` and `title`.
-- Filter by status set and by experimenter.
-- Apply every `FilterCriterion` with AND semantics.
-- Return nodes in a stable order: by `created_at`, then by `node_id`.
-- Never change any node (read-only).
-
-**Collaborators:** `ExperimentGraph`, `ExperimentNode`, `SearchQuery`, `FilterCriterion`
-
-### Value objects used by the search engine
-
-| Class | Responsibilities | Collaborators |
-|---|---|---|
-| `SearchQuery` | Know the keyword, statuses, experimenter and criteria. Report whether it is empty. | `NodeStatus`, `FilterCriterion` |
-| `FilterCriterion` | Know the target (`"metric"` / `"param"`), key, operator and value. Validate them: an ordering operator needs a numeric value. Evaluate itself against a node: find the metric (first `MetricCard` that has it) or the parameter, then compare. | `ExperimentNode`, `MetricCard`, `CompareOp` |
-
----
-
-## 6. GraphExporter — *Service Provider*
-
-**Responsibilities**
-
-- Export either a branch (`graph.subtree(root_id)`) or the whole tree (`root_id=None`).
-- Format the output as Markdown (one section per node, with metadata, parameters, all result cards as tables, and notes) or as CSV (one row per node, with `param.*` and `metric.*` columns).
-- Write the file to `exports/<root_id|tree>_<timestamp>.<ext>` and return its path (PR-07).
-- Read only; never change the graph.
-
-**Collaborators:** `ExperimentGraph`, `ExperimentNode`, `MetricCard`, `TableCard`, `ExportFormat`
-
----
-
-## 7. NotebookService — *Controller / Coordinator (facade)*
-
-**Responsibilities**
-
-- List the project folders in a workspace (`list_projects()`). Open or create a project folder and load its graph (`open_project()`).
-- Offer **one entry point per use-case step**:
-  - `create_experiment`, `branch_experiment`, `link_experiments`
-  - `update_experiment`, `set_parameter`, `remove_parameter`
-  - `start_experiment`, `add_result`, `remove_result`
-  - `finish_experiment`, `complete_experiment`, `abandon_experiment`, `resume_experiment`
-  - `delete_experiment`, `search`, `export`, `graph_mermaid`
-- Delegate the rules to `ExperimentNode` and `ExperimentGraph`. It holds **no** business rules itself.
-- Save changed nodes through `NodeStorageRepository` after every successful change (PR-05). Roll back the in-memory graph if creating, branching or saving fails.
-- Let domain exceptions pass up unchanged, so the UI can show them.
+- **Run a `SearchQuery`** over the experiments of one project and return `SearchHit`s (`search()`).
+- **Match the keyword** case-insensitively in the title, notes, text attachments and table cells. Return a short snippet around the first match (`makeSnippet()`).
+- **Apply the optional filters.** All of them must match:
+  - status (one or more);
+  - person in charge;
+  - date range (`from`, `to`);
+  - a metric compared with a number (for example `accuracy >= 0.9`);
+  - a parameter compared with a value (for example `lr < 0.01`). Numbers compare as numbers, anything else as text.
+- **Sort the results** by newest, oldest, or a metric (best first).
+- **Never change any experiment** (read only).
 
 **Collaborators**
 
-- `ExperimentGraph`, `ExperimentNode`
-- `NodeStorageRepository`, `GraphSearchEngine`, `GraphExporter`
-- `SearchQuery`, `ResultCard`, `ExportFormat`
+- `ExperimentNode`, `SearchQuery`, `CompareOp`, `NodeStatus`
 
 ---
 
-## Boundary (not a domain class): `src/ui/app.py`
+## 6. DomainError and its subclasses — _Information Holder_
+
+Tell the user exactly which rule stopped an action.
 
 **Responsibilities**
 
-- Show the project picker, the Mermaid graph (with zoom), the detail dialog, the search and filter bar, and the export menu.
-- Turn user input into `NotebookService` calls.
-- Catch `NotebookError` and show it with `ui.notify`.
+- **Know an error code, an HTTP status and a readable message.**
+- **One subclass per broken rule:**
 
-**Collaborators:** `NotebookService` **only**. It never touches the repository, the files or entity attributes directly.
+| Error                    | Code / HTTP                 | When                                               |
+| ------------------------ | --------------------------- | -------------------------------------------------- |
+| `IllegalTransitionError` | `ILLEGAL_TRANSITION` / 409  | A status move not in the table (I1)                |
+| `CycleDetectedError`     | `CYCLE_DETECTED` / 409      | A link would create a cycle (I4)                   |
+| `CompletedAtLockedError` | `COMPLETED_AT_LOCKED` / 422 | Editing the completion time (I7)                   |
+| `DomainValidationError`  | `INVALID_FIELD` / 422       | Empty title, bad metric or progress, bad file (I5) |
+| `NodeNotFoundError`      | `NOT_FOUND` / 404           | The experiment does not exist                      |
+
+**Collaborators**
+
+- `ExperimentNode`, `ExperimentGraph`, `NodeStorageRepository` (they throw them)
+- `ErrorHandler` (shows them)
 
 ---
 
-## Responsibility Coverage Check (Invariants → Owner)
+## 7. NodeStorageRepository — _Interfacer / Service Provider_
 
-| Invariant | Owner |
-|---|---|
-| INV-01 Acyclic graph | `ExperimentGraph.link` |
-| INV-02 Non-empty title | `ExperimentNode.create` / `update_fields` |
-| INV-03 No results while PLANNED | `ExperimentNode.add_result` |
-| INV-04 Experimenter needed to start or resume | `ExperimentNode.start` / `resume` |
-| INV-05 COMPLETED needs ≥ 1 result | `ExperimentNode.complete` / `remove_result` |
-| INV-06 Finish with no results → ABANDONED | `ExperimentNode.finish` |
-| INV-07 Resume only from ABANDONED | `ExperimentNode.resume` |
-| INV-08 Branch deep-copies parameters | `ExperimentNode.branch_child` |
-| INV-09 Edge integrity on delete | `ExperimentGraph.remove_node` |
-| INV-10 `ended_at` fixed during edits | `ExperimentNode` |
-| INV-11 Non-empty, well-formed cards | `MetricCard` / `TableCard` |
-| INV-13 Valid parameters | `ExperimentNode.set_parameter` |
-| PR-03 / PR-04 File format and edge rebuild | `NodeStorageRepository` |
+The file copy of each project on disk.
+
+**Responsibilities**
+
+- **Know the folder of each project:** one folder per project, `storage/projects/<slug>/` (`projectDir()`, R3).
+- **Know the file paths of each experiment:** `<code>.json` (`jsonPath()`) and `<code>.md` (`filePath()`).
+- **Reject unsafe folder or file names**, so no path can point outside the storage folder.
+- **Write each experiment as a JSON record** (`serializeJson()`, R2): every field, including notes, parameters, metrics, tables, attachments and parent ids.
+- **Write a readable Markdown copy beside it** (`serialize()`): YAML header plus notes, attachments and tables.
+- **Read a JSON or Markdown record back** into an `ExperimentNode` (`parseJson()`, `parse()`). Reject a file with no title or that is not valid.
+- **Keep the folder in step with the database:**
+  - write every experiment and remove files of deleted ones (`sync()`, `saveAll()`, `save()`, `delete()`);
+  - delete the folder when the project is deleted (`deleteProject()`).
+- **Load a folder back into a graph** (`load()`).
+- **Never apply status rules.** It only converts between objects and files.
+
+**Collaborators**
+
+- `ExperimentNode`, `ExperimentGraph`
+- `DomainValidationError`
+- The file system, js-yaml
+
+---
+
+## 8. GraphStore — _Interfacer_
+
+Moves experiments between MySQL (the main store) and the domain objects.
+
+**Responsibilities**
+
+- **Turn a database row into an `ExperimentNode`** (`rowToNode()`) and a node back into row data (`nodeData()`). Parameters and metrics are kept in their original order.
+- **Load the whole graph of a project** from the experiment and link tables (`loadGraph()`).
+- **Insert and update experiments and links** (`insertNode()`, `insertEdges()`, `updateNode()`).
+- **Hand out the next experiment code per project** (`reserveSeq()`), so codes never repeat. There is no upper limit (R4).
+- **Build the JSON sent to the screens and to downloads** (`toExperimentJSON()`), including `parameterSources` from `ParameterDiff`.
+- **Rewrite the project's JSON files after every change** (`mirrorProject()`) through `NodeStorageRepository` (R2). A file error is logged and never loses the database change.
+
+**Collaborators**
+
+- `ExperimentNode`, `ExperimentGraph`, `ParameterDiff`, `NodeStorageRepository`
+- MySQL through Prisma
+
+---
+
+## 9. ExperimentService — _Controller / Coordinator_
+
+One entry point per use case. It holds **no** business rules itself.
+
+**Responsibilities**
+
+- **Offer one function per use-case step:**
+
+| Use case                        | Function                               | What it does                                                                                    |
+| ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| UC-01 Create or plan experiment | `createExperiment()`                   | New experiment, status **Planned**, with an assignee (R6)                                       |
+| UC-02 Branch                    | `branchExperiment()`                   | Calls `ExperimentNode.branchChild()` and adds the child to the graph (R9)                       |
+| UC-02 Branch (grid) **(T)**     | `gridExperiments()`                    | One Planned child per parameter combination × seed; at most 100 per action (I6)                 |
+| UC-02 Extra parent              | `linkExperiment()`                     | Calls `ExperimentGraph.link()`, which rejects cycles (I4)                                       |
+| UC-03 Change status             | `transitionExperiment()`               | Calls `ExperimentNode.transitionTo()` and returns the notice if it became Abandoned (R10–R12)   |
+| UC-04 Record results and edit   | `patchExperiment()`                    | Calls `ExperimentNode.updateFields()` in any status (R7, R8, R13)                               |
+| UC-05 Search                    | `searchExperiments()`                  | Calls `GraphSearchEngine.search()` (R17)                                                        |
+| UC-06 Download results          | `exportProject()`                      | A branch (`root` given) or the whole tree, as **JSON**; CSV and Markdown are also offered (R15) |
+| UC-07 View graph                | `listExperiments()`, `getExperiment()` | All experiments with titles, dates and links for the tree and graph (R16)                       |
+| Delete                          | `deleteExperiment()`                   | Only on the user's request; calls `ExperimentGraph.removeNode()` (I9, R14)                      |
+| Import **(T)**                  | `importMarkdown()`                     | Reads `.md` files and gives them new ids and codes                                              |
+
+- **Load the graph, let the domain objects apply the rules, then save.** Creating, branching and importing run in one database transaction; if any step fails, nothing is saved.
+- **Write the JSON files again after every change** (`mirrorProject()`).
+- **Check that the experiment belongs to the current workspace.** Otherwise it is reported as not found.
+- **Let domain errors pass up unchanged**, so the screen can show the reason.
+
+**Collaborators**
+
+- `ExperimentNode`, `ExperimentGraph`, `GraphSearchEngine`
+- `GraphStore`, `NodeStorageRepository`
+- `ProjectService`
+
+---
+
+## 10. ProjectService — _Controller / Coordinator_
+
+Projects, each with its own folder (R3).
+
+**Responsibilities**
+
+- **List the projects of the workspace** with a summary (`listProjects()`, `summarize()`):
+  - number of experiments per status;
+  - progress;
+  - best metric;
+  - deadline.
+- **Create a project** with a unique folder name (slug) (`createProject()`, `uniqueSlug()`). The slug never changes afterwards, because it names the folder.
+- **Edit the project's name, description, deadline and colour** (`updateProject()`).
+- **Delete a project** with its experiments and its folder (`deleteProject()`). This happens only on the user's request (R14).
+- **Set or remove a cover picture** (`setCover()`, `removeCover()`, (T)). This picture is for the project card only; experiment results stay text-only (R8).
+- **Check that a project belongs to the workspace** (`getOwnedProject()`). It is used by `ExperimentService` too.
+
+**Collaborators**
+
+- `NodeStorageRepository`
+- MySQL through Prisma
+
+---
+
+## 11. Workspace — _Interfacer_
+
+No login (R18).
+
+**Responsibilities**
+
+- **Put every request in one shared workspace** (`middleware`). There is no login, sign-up, password or token: anyone with the URL can use the notebook.
+- **Know which user row holds the shared workspace:** the email in `WORKSPACE_EMAIL` (or `DEMO_EMAIL`, or the seed account). Create that row on first use if it is missing (`userId()`).
+- **Pass the workspace id to the services** (`Workspace.uid()`).
+
+Projects of other user rows stay in the database but are not shown.
+
+**Collaborators**
+
+- `ProjectService`, `ExperimentService` (through the routes)
+- MySQL through Prisma
+
+---
+
+## 12. REST routes and ErrorHandler — _Interfacer (boundary)_
+
+**Responsibilities**
+
+- **Expose the use cases over HTTP** under `/api`:
+  - `routes/projects.ts`: projects, the experiment list, search, export, import;
+  - `routes/experiments.ts`: detail, edit, transition, branch, grid, link, delete.
+- **Check the shape of every request** with Zod schemas (`routes/schemas.ts`) before calling a service.
+- **Turn every error into one JSON form**, `{ error: { code, message } }`, with the right HTTP status (`ErrorHandler.handle()`; an unknown route gets `ErrorHandler.notFound()`). It covers `DomainError`, input errors and database errors.
+- **Hold no business rules.**
+
+The web screens (React) call only these routes:
+
+- the project list;
+- the experiment tree and graph, with titles, dates, zoom and full view (R16);
+- the detail page;
+- search;
+- the download buttons for a branch or the whole tree (R15).
+
+**Collaborators**
+
+- `Workspace`, `ExperimentService`, `ProjectService`, `DomainError`
+
+---
+
+## Responsibility coverage check
+
+### Invariants → owner
+
+| Invariant                                                                 | Prof. Loke | Owner                                               |
+| ------------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
+| I1 Status changes follow the lifecycle                                    | R10, R11   | `ExperimentNode.transitionTo()` + `StateMachine`    |
+| I2 Completing with no metric gives Abandoned                              | R12        | `ExperimentNode.transitionTo()`                     |
+| I3 New experiments start Planned; a branch copies the parent's parameters | R6, R9     | `ExperimentNode.branchChild()`                      |
+| I4 No cycles, no self-links                                               | R9         | `ExperimentGraph.link()`                            |
+| I5 Non-empty title, numeric metrics, progress 0–100                       | R5, R7     | `ExperimentNode.updateFields()`                     |
+| I6 Grid search: at least one value, at most 100 experiments               | (T)        | `ExperimentService.gridExperiments()`               |
+| I7 `executedAt` set once; `completedAt` locked                            | R5         | `ExperimentNode.transitionTo()`, `updateFields()`   |
+| I8 Every status stays editable                                            | R13        | `ExperimentNode.updateFields()` (no lock by design) |
+| I9 Deleting keeps the children                                            | (T)        | `ExperimentGraph.removeNode()`                      |
+
+### Prof. Loke's requirements → owner
+
+| Requirement                             | Owner                                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------------- |
+| R1 General tool, any parameters         | `ExperimentNode` (free `Parameters`)                                              |
+| R2 Records in JSON                      | `NodeStorageRepository.serializeJson()`, `GraphStore.mirrorProject()`             |
+| R3 One folder per project               | `NodeStorageRepository.projectDir()`, `ProjectService`                            |
+| R4 No hard cap                          | `ExperimentGraph`, `GraphStore.reserveSeq()`                                      |
+| R5 Metadata                             | `ExperimentNode`                                                                  |
+| R6 Plan and assign                      | `ExperimentService.createExperiment()` (Planned + assignee)                       |
+| R7 Accuracy, F1, AUC                    | `ExperimentNode` (`Metrics`)                                                      |
+| R8 Tables and text, no images           | `ExperimentNode` (`ResultTable`, `TextAttachment`)                                |
+| R9 Branching with inheritance           | `ExperimentNode.branchChild()`, `ExperimentGraph`, `ParameterDiff`                |
+| R10 Five statuses                       | `StateMachine`                                                                    |
+| R11 Paused / Abandoned → In Progress    | `StateMachine`                                                                    |
+| R12 No results → Abandoned              | `ExperimentNode.transitionTo()`                                                   |
+| R13 Past runs can be revised            | `ExperimentNode.updateFields()`                                                   |
+| R14 No automatic timeout or deletion    | `StateMachine` (no automatic moves), `ExperimentService` (delete only on request) |
+| R15 Download a branch or the whole tree | `ExperimentService.exportProject()`, `ExperimentGraph.descendants()`              |
+| R16 Graph with titles, dates, zoom      | `ExperimentService.listExperiments()` + web screens                               |
+| R17 Keyword search with filters         | `GraphSearchEngine.search()`                                                      |
+| R18 No login                            | `Workspace`                                                                       |

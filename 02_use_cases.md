@@ -1,262 +1,419 @@
-# 02 — Use Cases: Graph-Based Experimenters' Notebook
+# 02 Use Cases: Graph-Based Experimenters' Notebook
 
-**Primary actor:** Researcher (single user, no login)
-**System boundary:** the NiceGUI app (`src/ui/app.py`) → `NotebookService` → domain layer → project folder
+**Primary actor:** Researcher (single user; **no login needed**: anyone with the URL can use the notebook, R18)
+**System boundary:** the React web app → REST API (`/api`) → `experimentService` / `projectService` → domain layer (`ExperimentNode`, `ExperimentGraph`, `GraphSearchEngine`, `NodeStorageRepository`) → MySQL (main storage) and the project folder (one `.json` file per experiment)
+**Rule:** every use case follows Prof. Loke's interview. Requirement ids **R1–R18** and invariant ids **I1–I9** come from `01_problem_brief.md`. Steps or whole use cases marked **(T)** are team additions that Prof. Loke did not ask for; they never change a requirement.
 
 ## Use Case Overview
 
-| ID | Name | Main classes | Main guards / errors |
-|---|---|---|---|
-| UC-01 | Create Experiment | `NotebookService`, `ExperimentNode`, `ExperimentGraph`, `NodeStorageRepository` | `InvalidFieldError` |
-| UC-02 | Branch or Link Experiments | `ExperimentGraph`, `ExperimentNode` | `CycleDetectedError`, `NodeNotFoundError` |
-| UC-03 | Run Experiment Lifecycle (start, record results, finish, abandon, resume) | `ExperimentNode`, `MetricCard`, `TableCard` | `ExperimenterRequiredError`, `ResultsRequiredError`, `InvalidStateError`, `InvalidFieldError` |
-| UC-04 | Edit or Delete Experiment | `ExperimentNode`, `ExperimentGraph`, `NodeStorageRepository` | `InvalidFieldError`, `ResultsRequiredError`, `HasChildrenError` |
-| UC-05 | Search and Filter Experiments | `GraphSearchEngine`, `SearchQuery`, `FilterCriterion` | `InvalidFieldError` |
-| UC-06 | Export Branch or Tree | `GraphExporter`, `ExperimentGraph` | `NodeNotFoundError` |
-
-**Included sub-function:** *View Experiment Graph.* After every use case, the UI redraws the Mermaid graph from `ExperimentGraph.to_mermaid()`. Opening a project loads the graph with `NodeStorageRepository.load_graph()`; see SD-00 in `06_sequence_diagrams.puml`.
+| ID    | Name                               | Prof. Loke's requirements   | Main classes                                                                      | Main guards / errors                                        |
+| ----- | ---------------------------------- | --------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| UC-00 | Manage Project                     | R3 (one folder per project) | `projectService`, `NodeStorageRepository`                                         | `VALIDATION_ERROR`, `INVALID_IMAGE`                         |
+| UC-01 | Create Experiment                  | R1, R2, R4, R5, R6          | `experimentService`, `ExperimentNode`, `ExperimentGraph`, `NodeStorageRepository` | `DomainValidationError` (I5)                                |
+| UC-02 | Branch Experiment                  | R9                          | `ExperimentNode.branchChild()`, `ExperimentGraph`                                 | `NodeNotFoundError`, `CycleDetectedError` (I3, I4)          |
+| UC-03 | Run Experiment Lifecycle           | R7, R10, R11, R12, R14      | `ExperimentNode.transitionTo()`, `TRANSITIONS`                                    | `IllegalTransitionError` (I1), `NO_RESULTS_ABANDONED` (I2)  |
+| UC-04 | Record Results and Edit Experiment | R7, R8, R13                 | `ExperimentNode.updateFields()`                                                   | `DomainValidationError` (I5), `CompletedAtLockedError` (I7) |
+| UC-05 | Search Experiments                 | R17                         | `GraphSearchEngine`                                                               | `VALIDATION_ERROR`                                          |
+| UC-06 | Download Branch or Tree            | R2, R15                     | `experimentService` (export), `ExperimentGraph`                                   | `NodeNotFoundError`                                         |
+| UC-07 | View Experiment Graph              | R16                         | `ExperimentGraph` (front end: React Flow)                                         | (none)                                                      |
+| UC-08 | Delete Experiment (T)              | (none)                      | `ExperimentGraph.removeNode()`, `NodeStorageRepository`                           | `NodeNotFoundError` (I9)                                    |
+| UC-09 | Compare Experiments (T)            | (none)                      | front end only (reads experiments)                                                | (none)                                                      |
 
 ```
-                 ┌──────────────── Experimenters' Notebook ────────────────┐
-                 │  (UC-01 Create Experiment)                              │
-                 │  (UC-02 Branch / Link Experiments) ──include──┐         │
-   Researcher ───┤  (UC-03 Run Experiment Lifecycle)  ──include──┼─► (View │
-                 │  (UC-04 Edit / Delete Experiment)  ──include──┤  Graph) │
-                 │  (UC-05 Search & Filter)           ──include──┘         │
-                 │  (UC-06 Export Branch / Tree)                           │
-                 └─────────────────────────────────────────────────────────┘
+                 ┌────────────────── Experimenters' Notebook ──────────────────┐
+                 │  (UC-00 Manage Project)                                      │
+                 │  (UC-01 Create Experiment)          ──include──┐             │
+                 │  (UC-02 Branch Experiment)          ──include──┤             │
+   Researcher ───┤  (UC-03 Run Experiment Lifecycle)   ──include──┼─► (UC-07    │
+                 │  (UC-04 Record Results / Edit)      ──include──┤   View      │
+                 │  (UC-08 Delete Experiment) (T)      ──include──┘   Graph)    │
+                 │  (UC-05 Search Experiments)                                  │
+                 │  (UC-06 Download Branch or Tree)                             │
+                 │  (UC-09 Compare Experiments) (T)                             │
+                 └──────────────────────────────────────────────────────────────┘
 ```
 
+**Shared precondition for every use case:** the researcher has opened the notebook URL. No login, password or account is required (R18).
+**Shared postcondition for every change (UC-00 to UC-04, UC-08):** the change is saved to MySQL and the experiment's JSON file in its project folder at once (R2, R3). If a check fails, nothing is saved.
+
 ---
 
-## UC-01 — Create Experiment
+## UC-00: Manage Project
 
-| Field | Description |
-|---|---|
-| **Goal** | Record a new root experiment, either run now or planned for later. |
-| **Actor** | Researcher |
-| **Preconditions** | A project folder is open (`NotebookService.open_project()`). |
-| **Trigger** | The researcher clicks **New Experiment**. |
-| **Postconditions (success)** | A new `ExperimentNode` with status PLANNED is in the graph and saved as `nodes/<node_id>.md`. The graph view shows it. |
-| **Invariants** | INV-02, INV-13, PR-02, PR-05 |
+| Field                        | Description                                                                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Goal**                     | Keep each research project separate, in its own folder.                                                                                                                              |
+| **Requirements**             | R3 (one folder per project). Description, due date, colour and cover image are team additions (T).                                                                                   |
+| **Actor**                    | Researcher                                                                                                                                                                           |
+| **Preconditions**            | The notebook is open.                                                                                                                                                                |
+| **Trigger**                  | On the Projects page the researcher clicks **New project**, or opens a project's menu and chooses **Edit project** or **Delete project**.                                            |
+| **Postconditions (success)** | Create: a project exists with its own folder `storage/projects/<project-slug>/`. Edit: its details are updated. Delete: the project, all its experiments and its folder are removed. |
+| **Invariants**               | I5 (project name not empty, cover at most 5 MB)                                                                                                                                      |
+
+**Main flow: create**
+
+1. The researcher clicks **New project**.
+2. The system shows a dialog with:
+   - Name (required)
+   - Description, due date, colour and cover image (optional) (T)
+3. The researcher enters a name and clicks **Create project**.
+4. The system creates the project and its folder, and shows "Project created".
+5. The researcher opens the project. The system loads its experiments and edges and draws the graph (UC-07).
+
+**Alternative flows**
+
+- **A1: Edit (T).** The researcher chooses **Edit project**, changes the details and clicks **Save**. The system shows "Project updated".
+- **A2: Delete.** The researcher chooses **Delete project**. The system warns that every experiment in it will be removed and cannot be restored. On confirmation, the project, its experiments and its folder are deleted and the system shows "Project deleted".
+
+**Exception flows**
+
+- **E1: Empty name (step 3).** 400 `VALIDATION_ERROR`. Nothing is created.
+- **E2: Bad cover image (A1, T).** A file that is not an image gives "Unsupported image" (`INVALID_IMAGE`); a file over 5 MB gives "Image too large". The old cover is kept.
+
+---
+
+## UC-01: Create Experiment
+
+| Field                        | Description                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Goal**                     | Record a new experiment, either to run now or **planned in advance** and assigned to a researcher.                                                                                         |
+| **Requirements**             | R1, R2, R4, R5, R6                                                                                                                                                                         |
+| **Actor**                    | Researcher                                                                                                                                                                                 |
+| **Preconditions**            | A project is open (UC-00).                                                                                                                                                                 |
+| **Trigger**                  | The researcher clicks **New experiment**.                                                                                                                                                  |
+| **Postconditions (success)** | A new experiment with status **Planned** and the next code (for example `exp-012`) is saved to MySQL and as `exp-012.json` in the project folder, and appears as a root node in the graph. |
+| **Invariants**               | I3 (starts as Planned), I5                                                                                                                                                                 |
 
 **Main flow**
 
-1. The researcher clicks **New Experiment**.
-2. The system shows a form with these fields:
-   - title (required)
-   - version, seed, experimenter, notes (all optional)
-   - a parameter editor (key/value rows)
-3. The researcher enters a title and, optionally, the other fields and any number of parameters.
-4. The researcher clicks **Save**.
-5. The UI calls `NotebookService.create_experiment(title, version, seed, experimenter, notes, parameters)`.
-6. The service calls `ExperimentNode.create(...)`. This generates a `node_id`, sets status PLANNED and sets `created_at`/`updated_at`.
-7. The service calls `ExperimentGraph.add_node(node)`, then `NodeStorageRepository.save(node)`.
-8. The system redraws the graph. The new node appears as a PLANNED root, labelled with its title and date.
+1. The researcher clicks **New experiment**.
+2. The system shows a dialog with the metadata Prof. Loke asked for (R5):
+   - Experiment title (required)
+   - Person in charge (Owner), random seed (whole number), software version, algorithm, notes (all optional)
+   - a Parameters editor (any number of key/value rows)
+3. The researcher enters a title and, optionally, the other fields and parameters.
+4. The researcher clicks **Create experiment** (disabled while the title is empty).
+5. The service builds an `ExperimentNode` with status **Planned**, the next code and the creation date and time (`createdAt`).
+6. The service adds the node to the project's `ExperimentGraph`, saves it to MySQL and writes its JSON file (`NodeStorageRepository`).
+7. The system shows "Experiment created". The graph redraws with the new node, showing its title and date (UC-07).
 
 **Alternative flows**
 
-- **A1 — Planned and unassigned (step 3).** The researcher leaves experimenter, version and seed empty. The node is still created as PLANNED (incomplete fields are allowed).
-- **A2 — Many parameters (step 3).** There is no limit on the number of parameters or experiments. The flow is the same.
+- **A1: Plan for later and assign (R6).** The researcher fills in only the title, the plan in the notes, and the person in charge. The experiment stays Planned until someone starts it (UC-03). Empty fields are allowed.
+- **A2: Many experiments or parameters (R4).** There is no limit on the number of experiments or parameters. The flow is the same.
+- **A3: Grid search (T).** From **Grid search** the researcher picks values for one or more parameters and 1, 3 or 5 seeds. The system creates one Planned child of the chosen experiment for every combination, at most 100 per action (I6). An empty grid or more than 100 runs (`GRID_TOO_LARGE`) creates nothing.
+- **A4: Import Markdown files (T).** From the import/export menu the researcher uploads `.md` experiment files. Every file is checked first; if any file is invalid, nothing is imported.
 
 **Exception flows**
 
-- **E1 — Empty title (step 6).** `ExperimentNode.create` raises `InvalidFieldError("title must not be empty")`. The UI shows a notification. Nothing is added to the graph and no file is written.
-- **E2 — Invalid parameter (step 6).** A parameter key is empty, or a value cannot be serialised to YAML. → `InvalidFieldError`. Nothing is saved.
-- **E3 — Disk write fails (step 7).** The repository raises `OSError`. The service removes the node from the graph again (rollback) and re-raises. The UI shows "Could not save experiment".
+- **E1: Empty title (step 5).** The UI blocks it; a direct API call gets `DomainValidationError("title must not be empty")` (400). Nothing is saved.
+- **E2: Invalid field (step 5).** For example a seed that is not a whole number, or a parameter with an empty key. 400 `VALIDATION_ERROR`. Nothing is saved.
 
 ---
 
-## UC-02 — Branch or Link Experiments
+## UC-02: Branch Experiment
 
-| Field | Description |
-|---|---|
-| **Goal** | Create a sub-experiment when the code or parameters change, keeping the lineage visible. |
-| **Actor** | Researcher |
-| **Preconditions** | The project is open and the parent experiment exists (any status). |
-| **Trigger** | In a node's detail dialog, the researcher clicks **Branch Experiment**. |
-| **Postconditions (success)** | A new PLANNED child exists. It has `parent_ids == [parent.node_id]` and a deep copy of the parent's parameters. Both files are saved. The graph shows a new edge parent → child. |
-| **Invariants** | INV-01, INV-08, INV-09, PR-04 |
+| Field                        | Description                                                                                                                                                                                                     |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Goal**                     | Create a child experiment that **inherits the parent's parameters**, then change or add parameters, so the lineage stays visible (hierarchical branching).                                                      |
+| **Requirements**             | R9                                                                                                                                                                                                              |
+| **Actor**                    | Researcher                                                                                                                                                                                                      |
+| **Preconditions**            | The project is open and the parent experiment exists (any status).                                                                                                                                              |
+| **Trigger**                  | On an experiment's page, or in the panel that opens when a graph node is clicked, the researcher clicks **Branch experiment**.                                                                                  |
+| **Postconditions (success)** | A new **Planned** child exists under the parent, with a copy of the parent's parameters, seed, version and algorithm plus the researcher's changes. It is saved, and the graph shows a new edge parent → child. |
+| **Invariants**               | I3, I4                                                                                                                                                                                                          |
 
 **Main flow**
 
-1. The researcher opens a node by clicking it in the graph. The detail dialog appears.
-2. The researcher clicks **Branch Experiment**.
-3. The UI calls `NotebookService.branch_experiment(parent_id, overrides)`. At this point `overrides` is empty.
-4. The service calls `ExperimentGraph.branch(parent_id)`, which:
-   1. calls `get_node(parent_id)`;
-   2. calls `parent.branch_child()`. This returns a new PLANNED node that copies the title (with the suffix " (branch)"), version, seed and a **deep copy** of the parameters;
-   3. calls `add_node(child)` and `link(parent_id, child.node_id)`.
-5. The service applies any `overrides` with `child.update_fields(...)` and `child.set_parameter(...)`.
-6. The service saves the child. The parent's file does not change, because `child_ids` are not stored (PR-04).
-7. The system opens the new child's detail dialog. Inherited parameters are pre-filled.
-8. The researcher changes inherited values and/or adds new parameters (see UC-04, editing), then saves.
+1. The researcher opens an experiment from the list or by clicking its node in the graph.
+2. The researcher clicks **Branch experiment**. The dialog "Branch from exp-00X" opens.
+3. The dialog is pre-filled with the parent's person in charge, seed, version, algorithm and **all its parameters**.
+4. The researcher enters a title for the child and **edits inherited values or adds new parameters**. Changed parameters are highlighted in magenta, new ones in blue.
+5. The researcher clicks **Create branch**.
+6. The service calls `parent.branchChild(overrides)`. It returns a new Planned node with a deep copy of the parent's parameters and the changes applied on top. Results (metrics, tables, attachments) are **not** copied.
+7. `graph.addNode(child)` links parent → child. The service saves the child and the edge.
+8. The system shows "Branch created" and the graph redraws with the new edge.
 
 **Alternative flows**
 
-- **A1 — Branch with changes (step 3).** The researcher fills in the new version or parameter values in the branch dialog *before* confirming. These are passed as `overrides` in one call.
-- **A2 — Link to an extra parent (separate trigger).** The researcher chooses **Link to parent…**, picks an existing node P, and the UI calls `NotebookService.link_experiments(P, current_id)`. The graph adds the edge after checking for cycles. The child's `parent_ids` gets P and the child is saved.
+- **A1: Branch from a branch.** The parent is itself a child. The flow is the same; the tree grows another level.
+- **A2: Later changes to the parent.** Editing the parent after branching does not change the child (I3).
 
 **Exception flows**
 
-- **E1 — Parent not found (step 4.1).** Example: the node was deleted in another browser tab. → `NodeNotFoundError`. The UI shows a notification and reloads the graph.
-- **E2 — Cycle (A2).** Linking P → C when C is already an ancestor of P (or P == C) raises `CycleDetectedError`. The graph and files are unchanged.
-- **E3 — Duplicate link (A2).** The edge already exists. `link()` does nothing (idempotent), with no error and no extra save.
-- **E4 — Invalid override (step 5).** Example: an empty title. → `InvalidFieldError`. The service rolls back by removing the new child from the graph. No file is written.
+- **E1: Parent not found (step 6).** For example, it was deleted in another tab. `NodeNotFoundError` (404). Nothing is created.
+- **E2: Empty title (step 5).** The UI blocks it; a direct API call gets `DomainValidationError` (400). Nothing is created.
+- **E3: Cycle (API only).** An extra parent link that would form a cycle, or a self-link, is rejected with `CycleDetectedError` (409). There is no button for extra parents; the UI always builds a tree.
 
 ---
 
-## UC-03 — Run Experiment Lifecycle
+## UC-03: Run Experiment Lifecycle
 
-| Field | Description |
-|---|---|
-| **Goal** | Move an experiment through its lifecycle and record its results. |
-| **Actor** | Researcher |
-| **Preconditions** | The experiment exists. |
-| **Trigger** | In the detail dialog, the researcher clicks **Start**, **Add Result**, **Finish**, **Abandon** or **Resume**. |
-| **Postconditions (success)** | The status, timestamps and result cards are updated according to the state machine (`05_state_diagram.puml`), and the file is saved. |
-| **Invariants** | INV-03, INV-04, INV-05, INV-06, INV-07, INV-10, INV-11, INV-12 |
+| Field                        | Description                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Goal**                     | Move an experiment through the five statuses Prof. Loke defined.                                                                                        |
+| **Requirements**             | R10, R11, R12, R14                                                                                                                                      |
+| **Actor**                    | Researcher                                                                                                                                              |
+| **Preconditions**            | The experiment exists.                                                                                                                                  |
+| **Trigger**                  | On the experiment's page the researcher clicks **Start run**, **Pause**, **Mark completed** or **Abandon**. Only buttons for allowed changes are shown. |
+| **Postconditions (success)** | The status and its times are updated, saved, and the node's colour changes in the graph.                                                                |
+| **Invariants**               | I1, I2, I7                                                                                                                                              |
 
-**Main flow — start → record → finish (with results)**
+**Statuses and allowed changes (R10, R11)**
 
-1. The researcher opens a PLANNED experiment whose experimenter is set, and clicks **Start**.
-2. The UI calls `NotebookService.start_experiment(id)`. The node runs `start()`: the guard checks that the experimenter is set, then the status becomes IN_PROGRESS and `started_at` = now. The node is saved.
-3. The researcher clicks **Add Result** and chooses a **Metric card**. They enter metric values; accuracy, F1 and AUC are offered as quick fields, and custom names are allowed.
-4. The UI builds a `MetricCard(title, metrics)` and calls `NotebookService.add_result(id, card)`. The node runs `add_result(card)` and is saved.
-5. *(Optional, repeatable)* The researcher adds a **Table card** with custom columns and rows. Any number of cards can be added.
-6. The researcher clicks **Finish**.
-7. The UI calls `NotebookService.finish_experiment(id)`. `node.finish()` sees that `has_results()` is true, so the status becomes COMPLETED and `ended_at` = now. The node is saved and the call returns `COMPLETED`.
-8. The graph redraws with the node in the COMPLETED colour.
+| From        | Allowed to                   | Button                         |
+| ----------- | ---------------------------- | ------------------------------ |
+| Planned     | In Progress, Abandoned       | Start run, Abandon             |
+| In Progress | Completed, Paused, Abandoned | Mark completed, Pause, Abandon |
+| Paused      | In Progress, Abandoned       | Start run (resume), Abandon    |
+| Abandoned   | In Progress                  | Start run (restart)            |
+| Completed   | (none; final)                | (none)                         |
+
+**Main flow: start → record results → complete**
+
+1. The researcher opens a Planned experiment and clicks **Start run**.
+2. `node.transitionTo("IN_PROGRESS")` checks the table above, sets the status and sets the execution time the first time only (I7). The node is saved.
+3. The researcher records results while it runs (UC-04): for example accuracy, F1 score and AUC.
+4. The researcher clicks **Mark completed**.
+5. `node.transitionTo("COMPLETED")` sees that the experiment has at least one metric, so the status becomes **Completed** and the completion time is set. The node is saved.
+6. The graph redraws with the node in the Completed colour.
 
 **Alternative flows**
 
-- **A1 — Finish without results (step 7).** `has_results()` is false, so `finish()` sets the status to **ABANDONED** (INV-06) and returns `ABANDONED`. The UI notifies: "No results recorded – experiment marked Abandoned".
-- **A2 — Pause / abandon (any time while PLANNED or IN_PROGRESS).** The researcher clicks **Abandon**. `abandon()` sets the status to ABANDONED. If the node was IN_PROGRESS, `ended_at` is set.
-- **A3 — Resume (status ABANDONED).** The researcher clicks **Resume**. `resume()` checks that the experimenter is set, sets the status to IN_PROGRESS and clears `ended_at`. The flow continues at step 3.
-- **A4 — Add results while ABANDONED or COMPLETED.** This is allowed: a paused run can keep partial results, and completed runs stay editable. The status does not change.
-- **A5 — Leave the experiment open.** The researcher does nothing. The system never auto-expires or auto-abandons the experiment (INV-12).
+- **A1: Complete with no results (R12, step 5).** The experiment has no metric, so the status becomes **Abandoned** instead (I2). The system shows "Marked as Abandoned: No results were recorded, so this run cannot be Completed."
+- **A2: Pause (R10).** While In Progress, the researcher clicks **Pause**. The status becomes Paused.
+- **A3: Resume a paused run (R11).** The researcher clicks **Start run**. The status returns to In Progress; the first execution time is kept (I7).
+- **A4: Abandon.** While Planned, In Progress or Paused, the researcher clicks **Abandon**. The status becomes Abandoned.
+- **A5: Restart an abandoned run (R11).** The researcher clicks **Start run**. The status returns to In Progress and the flow continues at step 3.
+- **A6: Leave it open (R14).** The researcher does nothing. The system never times out, expires, abandons or deletes an experiment by itself.
 
 **Exception flows**
 
-- **E1 — Start without experimenter (step 2 or A3).** → `ExperimenterRequiredError`. The UI asks the researcher to assign a person first (UC-04). The status is unchanged.
-- **E2 — Illegal transition.** Examples: `start()` on an IN_PROGRESS node, `resume()` on a COMPLETED node, `finish()` on a PLANNED node. → `InvalidStateError`. The status is unchanged.
-- **E3 — Results on a PLANNED node (step 4).** → `InvalidStateError("start the experiment before recording results")` (INV-03).
-- **E4 — Empty or invalid card (step 4/5).** A MetricCard has no metrics or a non-numeric value, or a TableCard has no columns or a row of the wrong length. → `InvalidFieldError`. The card is not attached.
-- **E5 — Explicit `complete()` with no results.** This is a service/API call; the UI uses Finish. → `ResultsRequiredError`. The status stays IN_PROGRESS.
+- **E1: Illegal change (API only).** For example Completed → In Progress or Planned → Completed. `IllegalTransitionError` (409). The status is unchanged.
 
 ---
 
-## UC-04 — Edit or Delete Experiment
+## UC-04: Record Results and Edit Experiment
 
-| Field | Description |
-|---|---|
-| **Goal** | Correct or extend any past record, or remove experiments that are no longer wanted. |
-| **Actor** | Researcher |
-| **Preconditions** | The experiment exists (any status, including COMPLETED). |
-| **Trigger** | In the detail dialog, the researcher edits fields and clicks **Save**, or clicks **Delete**. |
-| **Postconditions (success)** | Edit: the fields are updated, `updated_at` = now and the file is saved; `ended_at` is unchanged (INV-10). Delete: the node (and, with cascade, its subtree) is removed from the graph and its file(s) are deleted. |
-| **Invariants** | INV-02, INV-05, INV-09, INV-10, INV-13, PR-06 |
-
-**Main flow — edit**
-
-1. The researcher opens an experiment. It can be COMPLETED.
-2. The researcher changes the title, version, seed, experimenter or notes, and/or adds, changes or removes parameters, and/or removes a result card.
-3. The researcher clicks **Save**.
-4. The UI calls:
-   - `NotebookService.update_experiment(id, **changes)`;
-   - `set_parameter` / `remove_parameter` for each parameter change;
-   - `remove_result(id, card_id)` for each removed card.
-5. The node validates and applies each change, then the service saves it.
-6. The graph and detail view refresh.
-
-**Alternative flow — delete**
-
-- **D1.** The researcher clicks **Delete**. The UI asks for confirmation ("Deletion is permanent").
-- **D2.** The UI calls `NotebookService.delete_experiment(id, cascade=False)`.
-- **D3.** `ExperimentGraph.remove_node(id, cascade=False)` checks that the node has no children. It removes the node id from each parent's `child_ids`, removes the node and returns `[id]`.
-- **D4.** The service calls `NodeStorageRepository.delete(id)` for each removed id. The graph redraws.
-
-**Exception flows**
-
-- **E1 — Empty title (step 5).** → `InvalidFieldError`. The node is unchanged.
-- **E2 — Remove the last result card of a COMPLETED node (step 5).** → `ResultsRequiredError` (INV-05). The card is kept. The UI suggests adding a replacement card first.
-- **E3 — Delete a node that has children (D3).** → `HasChildrenError(child_ids)`. The UI offers **Delete whole branch**. If the researcher confirms, the UI calls `delete_experiment(id, cascade=True)`, which removes the node and all its descendants.
-   - **Shared descendants.** A descendant that also has a parent outside the deleted branch is not deleted. It is only unlinked from the deleted nodes.
-- **E4 — Unknown id.** → `NodeNotFoundError`.
-
----
-
-## UC-05 — Search and Filter Experiments
-
-| Field | Description |
-|---|---|
-| **Goal** | Find experiments by keywords in their notes, optionally combined with property filters. |
-| **Actor** | Researcher |
-| **Preconditions** | The project is open. |
-| **Trigger** | The researcher types in the search bar and/or sets filters, then presses Enter or clicks **Search**. |
-| **Postconditions (success)** | A list of matching nodes is shown, and the matching nodes are highlighted in the graph. The data is unchanged. |
-| **Invariants** | Search is read-only. |
+| Field                        | Description                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------- |
+| **Goal**                     | Attach results in any form, and revise any field of any experiment, including completed ones. |
+| **Requirements**             | R7 (built-in accuracy, F1, AUC), R8 (free tables and text attachments), R13 (no strict locks) |
+| **Actor**                    | Researcher                                                                                    |
+| **Preconditions**            | The experiment exists, in **any** status, including Completed.                                |
+| **Trigger**                  | On the experiment's page the researcher changes fields or results and clicks **Save**.        |
+| **Postconditions (success)** | The fields and results are updated and saved. The completion time is unchanged.               |
+| **Invariants**               | I5, I7, I8                                                                                    |
 
 **Main flow**
 
-1. The researcher enters a keyword, for example `plateau`.
-2. *(Optional)* The researcher adds filters. All filters are combined with **AND**. Available filters:
-   - status (multi-select);
-   - experimenter;
-   - metric criteria, for example `accuracy ≥ 0.9`;
-   - parameter criteria, for example `optimizer = adam`.
-3. The UI builds a `SearchQuery(keyword, statuses, experimenter, criteria)` and calls `NotebookService.search(query)`.
-4. `GraphSearchEngine.search(graph, query)` checks each node:
-   - the keyword must appear (case-insensitive) in `notes` or `title`;
-   - the status must be in `statuses`, if any were chosen;
-   - the experimenter must match, if one was given;
-   - every `FilterCriterion.evaluate(node)` must be true.
-5. The system lists the matching nodes (title, status, date, key metrics) and calls `graph.to_mermaid(highlight=ids)` to highlight them.
-6. The researcher clicks a result to open its detail dialog (see UC-04).
+1. The researcher opens an experiment.
+2. In **Results** the researcher enters metric values in the built-in fields **accuracy, F1 score and AUC** (R7), and any custom metric (loss is built in too, T).
+3. _(Optional, repeatable)_ The researcher adds a **free table** (for example "Results per class") with their own columns and rows (R8).
+4. _(Optional, repeatable)_ The researcher adds a **text attachment** with a title and free text (R8).
+5. _(Optional)_ The researcher changes the title, notes, seed, version, algorithm, person in charge or parameters.
+6. The researcher clicks **Save**.
+7. `node.updateFields(patch)` checks every value (I5) and applies it. The service saves the node and rewrites its JSON file.
+8. The system shows "Saved". The page and graph refresh.
 
 **Alternative flows**
 
-- **A1 — Empty query.** All nodes are returned, and the highlight is cleared.
-- **A2 — No matches.** An empty list and the message "No experiments match".
+- **A1: Edit a completed run (R13).** The experiment is Completed. Every field can still be changed (I8); the status stays Completed.
+- **A2: Progress and interim values (T).** While In Progress the researcher sets the run progress (0–100 %) and ticks **Interim values**.
+- **A3: No images (R8).** Only text and tables can be attached; image attachments are out of scope.
 
 **Exception flows**
 
-- **E1 — Invalid criterion (step 3).** An ordering operator (`>`, `≥`, `<`, `≤`) is used with a value that is not a number. → `InvalidFieldError`. The search is not run.
-- **E2 — Missing metric or parameter.** A node that lacks the metric or parameter key simply does not match. This is not an error.
+- **E1: Invalid value (step 7).** An empty title, a seed that is not a whole number, progress outside 0–100, or a metric that is not a number. `DomainValidationError` (400). Nothing is saved.
+- **E2: Change the status or completion time by editing (API only).** The status can only change through UC-03. Changing the completion time of a Completed experiment raises `CompletedAtLockedError`. Nothing is saved.
 
 ---
 
-## UC-06 — Export Branch or Tree
+## UC-05: Search Experiments
 
-| Field | Description |
-|---|---|
-| **Goal** | Download recorded experiments and results as a file. |
-| **Actor** | Researcher |
-| **Preconditions** | The project is open. For a branch export, the root node exists. |
-| **Trigger** | The researcher chooses **Export → This branch** (from a node dialog) or **Export → Whole tree**, and picks Markdown or CSV. |
-| **Postconditions (success)** | A file `<project>/exports/<root_id or "tree">_<YYYYmmdd-HHMMSS>.<md\|csv>` exists, and the browser downloads it. |
-| **Invariants** | PR-07. Export is read-only for the graph. |
+| Field                        | Description                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| **Goal**                     | Find experiments by **keyword in their notes**, optionally combined with filters.     |
+| **Requirements**             | R17                                                                                   |
+| **Actor**                    | Researcher                                                                            |
+| **Preconditions**            | A project is open.                                                                    |
+| **Trigger**                  | On the **Search** page the researcher types a keyword and/or sets filters.            |
+| **Postconditions (success)** | Matching experiments are listed with a snippet of the matching text. No data changes. |
+| **Invariants**               | Search is read-only.                                                                  |
 
 **Main flow**
 
-1. The researcher opens node R and chooses **Export → This branch → Markdown**.
-2. The UI calls `NotebookService.export(root_id=R, fmt=ExportFormat.MARKDOWN)`.
-3. The service calls `GraphExporter.export(graph, R, MARKDOWN, project_dir / "exports")`.
-4. The exporter collects `graph.subtree(R)` in topological order (parents before children).
-5. The exporter writes one section per node:
-   - metadata, status and lineage;
-   - a parameter table;
-   - every result card (metric cards as tables, table cards as Markdown tables);
-   - the notes.
-6. The exporter returns the file path, and the UI calls `ui.download(path)`.
+1. The researcher types a keyword, for example `augmentation`.
+2. _(Optional)_ The researcher adds filters. All filters are combined with **AND** (R17):
+   - status (one or more);
+   - person in charge;
+   - date range (T);
+   - one metric condition, for example `accuracy >= 0.80` (T);
+   - one parameter condition, for example `lr = 0.01` (T).
+3. `GraphSearchEngine.search()` checks each experiment:
+   - the keyword must appear, ignoring case, in the **notes** (R17), title, tables or text attachments (T);
+   - every chosen filter must match.
+4. The system lists the matches (code, title, status, key metrics and a snippet), newest first, or sorted as the researcher chooses (T).
+5. The researcher clicks a result to open the experiment (UC-04).
 
 **Alternative flows**
 
-- **A1 — Whole tree.** `root_id=None`. All nodes are exported, ordered by roots and then descendants.
-- **A2 — CSV.** One row per node. The columns are the core fields, then `param.<key>`, then `metric.<name>`. Table cards are not flattened; the CSV only notes how many each node has (`table_cards` column).
-- **A3 — Empty project, whole tree.** A file containing only the header is created.
+- **A1: Nothing entered.** No search is run until a keyword or filter is given.
+- **A2: No matches.** The system shows "No experiments match. Try another keyword or loosen the filters."
 
 **Exception flows**
 
-- **E1 — Unknown root id.** → `NodeNotFoundError`. No file is written.
-- **E2 — Disk write fails.** `OSError` is passed up, and the UI shows "Export failed".
+- **E1: Invalid filter.** An unknown operator or a malformed value. 400 `VALIDATION_ERROR`. The search is not run.
+- **E2: Missing metric or parameter.** An experiment without that metric or parameter simply does not match. This is not an error.
+
+---
+
+## UC-06: Download Branch or Tree
+
+| Field                        | Description                                                                                                                                                                             |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Goal**                     | Download results **for one branch or for the whole experiment tree**, as **JSON**.                                                                                                      |
+| **Requirements**             | R2 (JSON), R15 (per branch or whole tree). CSV and Markdown are team additions (T).                                                                                                     |
+| **Actor**                    | Researcher                                                                                                                                                                              |
+| **Preconditions**            | A project is open. For a branch, its root experiment exists.                                                                                                                            |
+| **Trigger**                  | On an experiment's page the researcher chooses **Download branch**; on the Experiments page they open the import/export menu and choose **Export tree as JSON** (or CSV / Markdown, T). |
+| **Postconditions (success)** | The browser downloads the file. No data changes.                                                                                                                                        |
+| **Invariants**               | Download is read-only.                                                                                                                                                                  |
+
+**Main flow: one branch as JSON**
+
+1. The researcher opens experiment R and chooses **Download branch** → JSON.
+2. The UI requests `GET /api/projects/:projectId/export?format=json&root=R`.
+3. The service loads the graph and collects R and all its descendants, parents before children.
+4. The service builds one JSON file: the project, the branch root, the export time, and every experiment with all its fields, results and parent and child links.
+5. The browser downloads the file.
+
+**Alternative flows**
+
+- **A1: Whole tree (R15).** The researcher chooses **Export tree as JSON**. No root is sent; every experiment in the project is included.
+- **A2: CSV (T).** One row per experiment: core fields, then a column per parameter (`param:<key>`) and per metric (`metric:<name>`).
+- **A3: Markdown (T).** One readable section per experiment.
+- **A4: Empty project.** The file is still downloaded, with no experiments in it.
+
+**Exception flows**
+
+- **E1: Unknown branch root.** 404 "Experiment not found". No file is downloaded.
+- **E2: Request fails.** The system shows "Download failed" with the reason.
+
+---
+
+## UC-07: View Experiment Graph
+
+| Field                        | Description                                                                                                                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Goal**                     | See all experiments of a project as a graph, zoom in and out, and expand a node to its full view.                                                                      |
+| **Requirements**             | R16                                                                                                                                                                    |
+| **Actor**                    | Researcher                                                                                                                                                             |
+| **Preconditions**            | A project is open.                                                                                                                                                     |
+| **Trigger**                  | The researcher opens the **Experiments** page of a project. This use case is also included at the end of UC-01, UC-02, UC-03, UC-04 and UC-08, which redraw the graph. |
+| **Postconditions (success)** | The graph is shown. No data changes.                                                                                                                                   |
+| **Invariants**               | Viewing is read-only.                                                                                                                                                  |
+
+**Main flow**
+
+1. The researcher opens the Experiments page.
+2. The system loads the project's experiments and edges and rebuilds the `ExperimentGraph`.
+3. The system draws the tree. Each node shows the experiment's **title and date** (R16), with its code and a status colour.
+4. The researcher uses the **zoom in (+)**, **zoom out (−)** and **Fit** controls, or the mouse wheel, to zoom (R16).
+5. The researcher clicks a node. Its path to the root is highlighted and a summary panel opens.
+6. The researcher clicks **Open full details** to **expand the node to its full view**: the experiment page with all metadata, parameters and results (R16).
+
+**Alternative flows**
+
+- **A1: Other views (T).** The researcher switches to the graph (force layout) or table view of the same experiments.
+- **A2: Metric on nodes (T).** The researcher picks a metric to show on every node.
+- **A3: Empty project.** The system shows "No experiments yet" and a **New experiment** button (UC-01).
+
+**Exception flows**
+
+- **E1: Loading fails.** The system shows an error with a retry button.
+
+---
+
+## UC-08: Delete Experiment (T)
+
+| Field                        | Description                                                                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Goal**                     | Remove an experiment that was created by mistake.                                                                                                             |
+| **Requirements**             | Not asked for by Prof. Loke (T). Prof. Loke asked only that the system never deletes anything **by itself** (R14); this is a manual action by the researcher. |
+| **Actor**                    | Researcher                                                                                                                                                    |
+| **Preconditions**            | The experiment exists.                                                                                                                                        |
+| **Trigger**                  | On the experiment's page the researcher opens the menu and chooses **Delete experiment**.                                                                     |
+| **Postconditions (success)** | The experiment, its links and its files are removed. Its children are kept.                                                                                   |
+| **Invariants**               | I9                                                                                                                                                            |
+
+**Main flow**
+
+1. The researcher chooses **Delete experiment**.
+2. The system asks "Delete exp-00X? This removes the experiment and its files. It cannot be restored."
+3. The researcher confirms.
+4. `graph.removeNode(id)` removes the experiment and every link to it. Each child keeps its other parents, if any; a child with no parent left becomes a root.
+5. The service deletes the record and its JSON file. The graph redraws.
+
+**Alternative flows**
+
+- **A1: Cancel (step 3).** Nothing is deleted.
+
+**Exception flows**
+
+- **E1: Unknown experiment.** 404 "Experiment not found".
+
+---
+
+## UC-09: Compare Experiments (T)
+
+| Field                        | Description                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Goal**                     | Put 2 to 4 experiments side by side to decide which one to branch from next.                         |
+| **Requirements**             | Not asked for by Prof. Loke (T). It supports R9 (choosing a parent to branch from).                  |
+| **Actor**                    | Researcher                                                                                           |
+| **Preconditions**            | A project is open and has at least two experiments.                                                  |
+| **Trigger**                  | The researcher opens the **Compare** page, or selects rows in the table view and clicks **Compare**. |
+| **Postconditions (success)** | The comparison is shown. No data changes.                                                            |
+| **Invariants**               | Comparing is read-only.                                                                              |
+
+**Main flow**
+
+1. The researcher picks 2 to 4 experiments.
+2. The system shows them in columns: metadata, parameters and metrics.
+3. Rows whose values differ are marked, and the best value of each metric is highlighted.
+4. _(Optional)_ The researcher ticks **Only show settings that differ** to hide equal rows.
+5. _(Optional)_ The researcher clicks **Export comparison** to download it as CSV.
+
+**Alternative flows**
+
+- **A1: Fewer than two picked.** The system shows "Select at least two experiments".
+
+**Exception flows**
+
+- (none)
+
+---
+
+## Traceability: Prof. Loke's requirements → use cases
+
+| Req | Prof. Loke asked for                                    | Use case                          |
+| --- | ------------------------------------------------------- | --------------------------------- |
+| R1  | General tool, mainly CS/AI                              | UC-01                             |
+| R2  | Records saved in JSON                                   | UC-01 (saved), UC-06 (downloaded) |
+| R3  | One folder per project                                  | UC-00                             |
+| R4  | No hard cap on experiments                              | UC-01 A2                          |
+| R5  | Seed, version, algorithm, title, date, person in charge | UC-01                             |
+| R6  | Plan future experiments and assign them                 | UC-01 A1                          |
+| R7  | Built-in accuracy, F1, AUC                              | UC-04                             |
+| R8  | Free tables and text attachments; no images yet         | UC-04                             |
+| R9  | Branching with parameter inheritance                    | UC-02                             |
+| R10 | Planned, In Progress, Completed, Paused, Abandoned      | UC-03                             |
+| R11 | Paused / Abandoned back to In Progress                  | UC-03 A3, A5                      |
+| R12 | No results → Abandoned                                  | UC-03 A1                          |
+| R13 | Past runs can be revised                                | UC-04 A1                          |
+| R14 | No automatic timeout or deletion                        | UC-03 A6                          |
+| R15 | Download per branch or whole tree                       | UC-06                             |
+| R16 | Graph with titles and dates, zoom, expand to full view  | UC-07                             |
+| R17 | Keyword search in notes, optional combined filters      | UC-05                             |
+| R18 | No login; anyone with the URL                           | Shared precondition (all)         |

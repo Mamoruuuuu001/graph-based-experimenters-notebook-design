@@ -1,65 +1,44 @@
 @startuml 05_state_diagram
-' ExperimentNode lifecycle - Graph-Based Experimenters' Notebook
-' Guard names (G1..G6) match 04_class_diagram.puml and 07_test_plan.md.
+' Experiment lifecycle - Experiment Notebook
+' Matches the code: ExperimentNode.transitionTo() and StateMachine.TRANSITIONS (back-end/src/domain).
+' Requirements R10-R14 and invariants I1, I2, I7, I8 from 01_problem_brief.md.
 hide empty description
-title ExperimentNode Lifecycle (NodeStatus)
+skinparam shadowing false
+title Experiment Lifecycle (NodeStatus)
 
-[*] --> PLANNED : ExperimentNode.create(title, ...)\n[title not empty] / created_at = now
+state PLANNED
+state IN_PROGRESS
+state PAUSED
+state COMPLETED
+state ABANDONED
 
-PLANNED : results == [] (INV-03)
-PLANNED : started_at == None
-PLANNED : fields may be incomplete;\nexperimenter optional
+[*] --> PLANNED : create or branch\n(planned run, can be assigned)
 
-IN_PROGRESS : started_at set
-IN_PROGRESS : add_result() / remove_result() allowed
+PLANNED --> IN_PROGRESS : start\n/ executedAt = now
+PLANNED --> ABANDONED : abandon
 
-COMPLETED : results contain >= 1 card (INV-05)
-COMPLETED : ended_at set, never changed by edits
-COMPLETED : fields & parameters still editable
+IN_PROGRESS --> PAUSED : pause
+IN_PROGRESS --> COMPLETED : complete\n[has a metric]\n/ completedAt = now
+IN_PROGRESS --> ABANDONED : complete\n[no metric] (R12)
+IN_PROGRESS --> ABANDONED : abandon
 
-ABANDONED : covers "paused" and "ended without results"
-ABANDONED : partial results may exist
+PAUSED --> IN_PROGRESS : resume (R11)
+PAUSED --> ABANDONED : abandon
 
-PLANNED --> IN_PROGRESS : start()\n[G1: experimenter is set]\n/ started_at = now
-PLANNED --> ABANDONED : abandon()
+ABANDONED --> IN_PROGRESS : resume (R11)
 
-IN_PROGRESS --> COMPLETED : complete()\n[G2: has_results()]\n/ ended_at = now
-IN_PROGRESS --> COMPLETED : finish()\n[has_results()]\n/ ended_at = now
-IN_PROGRESS --> ABANDONED : finish()\n[G3: not has_results()]\n/ ended_at = now
-IN_PROGRESS --> ABANDONED : abandon()\n/ ended_at = now
+COMPLETED --> [*] : final
 
-ABANDONED --> IN_PROGRESS : resume()\n[G4: status == ABANDONED\nand G1: experimenter is set]\n/ ended_at = None
-
-' Self-transitions that never change status
-PLANNED --> PLANNED : update_fields() / set_parameter()\n/ updated_at = now
-IN_PROGRESS --> IN_PROGRESS : add_result(card) [card not empty]\nremove_result(id) / updated_at = now
-COMPLETED --> COMPLETED : update_fields() / set_parameter()\nadd_result(card)\nremove_result(id) [G6: len(results) > 1]\n/ updated_at = now
-ABANDONED --> ABANDONED : update_fields() / add_result()\n/ updated_at = now
-
-' Deletion (permanent, no restore) from any state
-PLANNED --> [*] : delete\n[no children or cascade]
-IN_PROGRESS --> [*] : delete\n[no children or cascade]
-COMPLETED --> [*] : delete\n[no children or cascade]
-ABANDONED --> [*] : delete\n[no children or cascade]
-
-note right of PLANNED
-  G5: add_result() while PLANNED
-  -> InvalidStateError
-end note
-
-note bottom of COMPLETED
-  No outgoing status transition.
-  start()/resume()/finish()/complete()/abandon()
-  -> InvalidStateError.
-  Removing last card -> ResultsRequiredError (G6).
-  To test new parameters: branch_child()
-  creates a new PLANNED child (recommended).
+note right of COMPLETED
+  No status change after Completed.
+  Details, parameters and results
+  stay editable (R13); only
+  completedAt is locked.
 end note
 
 legend bottom
-  Illegal event in a state -> InvalidStateError (state unchanged)
-  G1 fails -> ExperimenterRequiredError
-  G2 fails -> ResultsRequiredError
-  No time-based transitions: experiments never auto-expire (INV-12)
+  Any other move -> IllegalTransitionError (status unchanged).
+  Editing is allowed in every status. Delete is possible from any status (children are kept).
+  executedAt is set only the first time; nothing changes or expires by itself (R14).
 endlegend
 @enduml
