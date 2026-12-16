@@ -1,0 +1,65 @@
+@startuml 05_state_diagram
+' ExperimentNode lifecycle - Graph-Based Experimenters' Notebook
+' Guard names (G1..G6) match 04_class_diagram.puml and 07_test_plan.md.
+hide empty description
+title ExperimentNode Lifecycle (NodeStatus)
+
+[*] --> PLANNED : ExperimentNode.create(title, ...)\n[title not empty] / created_at = now
+
+PLANNED : results == [] (INV-03)
+PLANNED : started_at == None
+PLANNED : fields may be incomplete;\nexperimenter optional
+
+IN_PROGRESS : started_at set
+IN_PROGRESS : add_result() / remove_result() allowed
+
+COMPLETED : results contain >= 1 card (INV-05)
+COMPLETED : ended_at set, never changed by edits
+COMPLETED : fields & parameters still editable
+
+ABANDONED : covers "paused" and "ended without results"
+ABANDONED : partial results may exist
+
+PLANNED --> IN_PROGRESS : start()\n[G1: experimenter is set]\n/ started_at = now
+PLANNED --> ABANDONED : abandon()
+
+IN_PROGRESS --> COMPLETED : complete()\n[G2: has_results()]\n/ ended_at = now
+IN_PROGRESS --> COMPLETED : finish()\n[has_results()]\n/ ended_at = now
+IN_PROGRESS --> ABANDONED : finish()\n[G3: not has_results()]\n/ ended_at = now
+IN_PROGRESS --> ABANDONED : abandon()\n/ ended_at = now
+
+ABANDONED --> IN_PROGRESS : resume()\n[G4: status == ABANDONED\nand G1: experimenter is set]\n/ ended_at = None
+
+' Self-transitions that never change status
+PLANNED --> PLANNED : update_fields() / set_parameter()\n/ updated_at = now
+IN_PROGRESS --> IN_PROGRESS : add_result(card) [card not empty]\nremove_result(id) / updated_at = now
+COMPLETED --> COMPLETED : update_fields() / set_parameter()\nadd_result(card)\nremove_result(id) [G6: len(results) > 1]\n/ updated_at = now
+ABANDONED --> ABANDONED : update_fields() / add_result()\n/ updated_at = now
+
+' Deletion (permanent, no restore) from any state
+PLANNED --> [*] : delete\n[no children or cascade]
+IN_PROGRESS --> [*] : delete\n[no children or cascade]
+COMPLETED --> [*] : delete\n[no children or cascade]
+ABANDONED --> [*] : delete\n[no children or cascade]
+
+note right of PLANNED
+  G5: add_result() while PLANNED
+  -> InvalidStateError
+end note
+
+note bottom of COMPLETED
+  No outgoing status transition.
+  start()/resume()/finish()/complete()/abandon()
+  -> InvalidStateError.
+  Removing last card -> ResultsRequiredError (G6).
+  To test new parameters: branch_child()
+  creates a new PLANNED child (recommended).
+end note
+
+legend bottom
+  Illegal event in a state -> InvalidStateError (state unchanged)
+  G1 fails -> ExperimenterRequiredError
+  G2 fails -> ResultsRequiredError
+  No time-based transitions: experiments never auto-expire (INV-12)
+endlegend
+@enduml

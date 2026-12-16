@@ -1,0 +1,276 @@
+@startuml 04_class_diagram
+' Graph-Based Experimenters' Notebook - Class Diagram (M2 design freeze)
+' Names and signatures here are the contract for src/domain/ (see AGENTS.md).
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+hide empty members
+title Graph-Based Experimenters' Notebook - Class Diagram
+
+package "src.domain" {
+
+  enum NodeStatus {
+    PLANNED
+    IN_PROGRESS
+    COMPLETED
+    ABANDONED
+  }
+
+  enum ExportFormat {
+    MARKDOWN
+    CSV
+  }
+
+  enum CompareOp {
+    EQ
+    NE
+    GT
+    GTE
+    LT
+    LTE
+  }
+
+  abstract class ResultCard <<Information Holder>> {
+    + card_id: str
+    + title: str
+    + {abstract} kind: str
+    + {abstract} is_empty(): bool
+    + {abstract} to_dict(): dict[str, Any]
+    + {static} from_dict(data: dict[str, Any]): ResultCard
+  }
+
+  class MetricCard <<Information Holder>> {
+    + BUILT_IN_METRICS: tuple[str, ...] = ("accuracy", "f1", "auc")
+    + metrics: dict[str, float]
+    + kind: str = "metric"
+    + __init__(title: str, metrics: dict[str, float], card_id: str | None = None)
+    + get_metric(name: str): float | None
+    + set_metric(name: str, value: float): None
+    + is_empty(): bool
+    + to_dict(): dict[str, Any]
+  }
+
+  class TableCard <<Information Holder>> {
+    + columns: list[str]
+    + rows: list[list[Any]]
+    + kind: str = "table"
+    + __init__(title: str, columns: list[str], rows: list[list[Any]] | None = None, card_id: str | None = None)
+    + add_row(row: list[Any]): None
+    + is_empty(): bool
+    + to_dict(): dict[str, Any]
+  }
+
+  class ExperimentNode <<Information Holder>> {
+    + node_id: str
+    + title: str
+    + version: str | None
+    + seed: int | None
+    + experimenter: str | None
+    + notes: str
+    + status: NodeStatus
+    + created_at: datetime
+    + started_at: datetime | None
+    + ended_at: datetime | None
+    + updated_at: datetime
+    + parameters: dict[str, Any]
+    + results: list[ResultCard]
+    + parent_ids: list[str]
+    + child_ids: list[str]
+    --
+    + {static} create(title: str, version: str | None = None, seed: int | None = None, experimenter: str | None = None, notes: str = "", parameters: dict[str, Any] | None = None): ExperimentNode
+    .. lifecycle (state machine) ..
+    + start(): None
+    + complete(): None
+    + finish(): NodeStatus
+    + abandon(): None
+    + resume(): None
+    .. results ..
+    + add_result(card: ResultCard): None
+    + remove_result(card_id: str): None
+    + has_results(): bool
+    .. editing ..
+    + update_fields(**changes: Any): None
+    + set_parameter(key: str, value: Any): None
+    + remove_parameter(key: str): None
+    .. branching ..
+    + branch_child(): ExperimentNode
+  }
+
+  class ExperimentGraph <<Structurer>> {
+    - _nodes: dict[str, ExperimentNode]
+    + add_node(node: ExperimentNode): None
+    + get_node(node_id: str): ExperimentNode
+    + all_nodes(): list[ExperimentNode]
+    + roots(): list[ExperimentNode]
+    + link(parent_id: str, child_id: str): None
+    + unlink(parent_id: str, child_id: str): None
+    + would_create_cycle(parent_id: str, child_id: str): bool
+    + branch(parent_id: str): ExperimentNode
+    + subtree(root_id: str): list[ExperimentNode]
+    + remove_node(node_id: str, cascade: bool = False): list[str]
+    + to_mermaid(highlight: set[str] | None = None): str
+  }
+
+  class NodeStorageRepository <<Interfacer>> {
+    + project_dir: Path
+    + nodes_dir: Path
+    + __init__(project_dir: Path)
+    + node_path(node_id: str): Path
+    + save(node: ExperimentNode): None
+    + delete(node_id: str): None
+    + load_graph(): ExperimentGraph
+    - _serialize(node: ExperimentNode): str
+    - _deserialize(text: str): ExperimentNode
+  }
+
+  class SearchQuery <<Value Object>> {
+    + keyword: str | None = None
+    + statuses: set[NodeStatus] = set()
+    + experimenter: str | None = None
+    + criteria: list[FilterCriterion] = []
+    + is_empty(): bool
+  }
+
+  class FilterCriterion <<Value Object>> {
+    + target: str  (metric or param)
+    + key: str
+    + op: CompareOp
+    + value: Any
+    + evaluate(node: ExperimentNode): bool
+  }
+
+  class GraphSearchEngine <<Service Provider>> {
+    + search(graph: ExperimentGraph, query: SearchQuery): list[ExperimentNode]
+    - _matches_keyword(node: ExperimentNode, keyword: str): bool
+    - _matches(node: ExperimentNode, query: SearchQuery): bool
+  }
+
+  class GraphExporter <<Service Provider>> {
+    + export(graph: ExperimentGraph, root_id: str | None, fmt: ExportFormat, out_dir: Path): Path
+    - _to_markdown(nodes: list[ExperimentNode]): str
+    - _to_csv(nodes: list[ExperimentNode]): str
+  }
+
+  class NotebookService <<Controller>> {
+    + project_dir: Path
+    + graph: ExperimentGraph
+    - _repo: NodeStorageRepository
+    - _search: GraphSearchEngine
+    - _exporter: GraphExporter
+    + {static} list_projects(workspace_dir: Path): list[str]
+    + {static} open_project(workspace_dir: Path, name: str): NotebookService
+    + __init__(project_dir: Path)
+    .. UC-01 / UC-02 ..
+    + create_experiment(title: str, version: str | None = None, seed: int | None = None, experimenter: str | None = None, notes: str = "", parameters: dict[str, Any] | None = None): ExperimentNode
+    + branch_experiment(parent_id: str, overrides: dict[str, Any] | None = None): ExperimentNode
+    + link_experiments(parent_id: str, child_id: str): None
+    .. UC-03 ..
+    + start_experiment(node_id: str): None
+    + add_result(node_id: str, card: ResultCard): None
+    + remove_result(node_id: str, card_id: str): None
+    + finish_experiment(node_id: str): NodeStatus
+    + complete_experiment(node_id: str): None
+    + abandon_experiment(node_id: str): None
+    + resume_experiment(node_id: str): None
+    .. UC-04 ..
+    + update_experiment(node_id: str, **changes: Any): None
+    + set_parameter(node_id: str, key: str, value: Any): None
+    + remove_parameter(node_id: str, key: str): None
+    + delete_experiment(node_id: str, cascade: bool = False): list[str]
+    .. UC-05 / UC-06 / view ..
+    + search(query: SearchQuery): list[ExperimentNode]
+    + export(root_id: str | None, fmt: ExportFormat): Path
+    + graph_mermaid(highlight: set[str] | None = None): str
+  }
+
+  package "errors" {
+    class NotebookError <<Exception>>
+    class InvalidStateError <<Exception>>
+    class InvalidFieldError <<Exception>>
+    class ExperimenterRequiredError <<Exception>>
+    class ResultsRequiredError <<Exception>>
+    class CycleDetectedError <<Exception>>
+    class NodeNotFoundError <<Exception>>
+    class HasChildrenError <<Exception>> {
+      + child_ids: list[str]
+    }
+  }
+}
+
+package "src.ui" {
+  class "app.py (NiceGUI)" as App <<Boundary>> {
+    zoom / Mermaid graph / detail dialog
+    search bar / export menu
+  }
+}
+
+' ---------- inheritance ----------
+ResultCard <|-- MetricCard
+ResultCard <|-- TableCard
+
+NotebookError <|-- InvalidStateError
+NotebookError <|-- InvalidFieldError
+NotebookError <|-- ExperimenterRequiredError
+NotebookError <|-- ResultsRequiredError
+NotebookError <|-- CycleDetectedError
+NotebookError <|-- NodeNotFoundError
+NotebookError <|-- HasChildrenError
+
+' ---------- structure ----------
+ExperimentGraph "1" o-- "0..*" ExperimentNode : contains >
+ExperimentNode "1" *-- "0..*" ResultCard : results >
+ExperimentNode "0..*" -- "0..*" ExperimentNode : parent_ids / child_ids
+ExperimentNode --> NodeStatus : status
+SearchQuery "1" *-- "0..*" FilterCriterion : criteria >
+SearchQuery --> NodeStatus
+FilterCriterion --> CompareOp
+
+' ---------- collaboration ----------
+App ..> NotebookService : delegates all logic
+App ..> NotebookError : catches & notifies
+NotebookService "1" --> "1" ExperimentGraph
+NotebookService "1" --> "1" NodeStorageRepository
+NotebookService "1" --> "1" GraphSearchEngine
+NotebookService "1" --> "1" GraphExporter
+NodeStorageRepository ..> ExperimentGraph : <<creates>> on load_graph()
+NodeStorageRepository ..> ExperimentNode : serializes
+GraphSearchEngine ..> SearchQuery
+GraphSearchEngine ..> ExperimentGraph : reads
+FilterCriterion ..> MetricCard : reads metrics
+GraphExporter ..> ExperimentGraph : reads
+GraphExporter ..> ExportFormat
+
+ExperimentNode ..> InvalidStateError : raises
+ExperimentNode ..> ExperimenterRequiredError : raises
+ExperimentNode ..> ResultsRequiredError : raises
+ExperimentNode ..> InvalidFieldError : raises
+ExperimentGraph ..> CycleDetectedError : raises
+ExperimentGraph ..> NodeNotFoundError : raises
+ExperimentGraph ..> HasChildrenError : raises
+
+note right of ExperimentNode
+  Guards (see 05_state_diagram):
+  G1 start()/resume(): experimenter required
+  G2 complete(): has_results() required
+  G3 finish(): no results -> ABANDONED
+  G4 resume(): only from ABANDONED
+  G5 add_result(): not while PLANNED
+  G6 remove_result(): COMPLETED keeps >= 1 card
+  Edits allowed in every status (stakeholder);
+  ended_at is never changed by edits.
+end note
+
+note bottom of ExperimentGraph
+  link() raises CycleDetectedError if
+  parent_id == child_id or child is an
+  ancestor of parent (INV-01).
+  remove_node() raises HasChildrenError
+  unless cascade=True (INV-09).
+end note
+
+note bottom of NodeStorageRepository
+  <project>/nodes/<node_id>.md
+  YAML frontmatter (yaml.safe_dump/safe_load)
+  + Markdown body = notes.
+  child_ids not stored; rebuilt on load.
+end note
+@enduml

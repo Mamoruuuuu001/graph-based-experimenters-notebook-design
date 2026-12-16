@@ -1,0 +1,424 @@
+' 06 - Sequence Diagrams: Graph-Based Experimenters' Notebook
+' One @startuml block per scenario. Names/signatures match 04_class_diagram.puml.
+' SD-00 Open project & load graph
+' SD-01 UC-01 Create experiment (+ E1 empty title)
+' SD-02 UC-02 Branch experiment (parameter inheritance)
+' SD-03 UC-02 A2 Link experiments (cycle rejection)
+' SD-04 UC-03 Start -> add result -> finish (COMPLETED / ABANDONED)
+' SD-05 UC-03 A3 Resume abandoned experiment (+ E1 no experimenter)
+' SD-06 UC-04 Edit completed experiment (+ E2 remove last card)
+' SD-07 UC-04 Delete experiment (HasChildrenError -> cascade)
+' SD-08 UC-05 Search & filter
+' SD-09 UC-06 Export branch / tree
+
+@startuml SD-00_open_project
+title SD-00 Open project & load graph
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant NodeStorageRepository as Repo
+participant ExperimentGraph as G
+participant ExperimentNode as N
+database "project folder\nnodes/*.md" as FS
+
+Researcher -> UI : choose / create project "cv-study"
+UI -> Svc : open_project(workspace_dir, "cv-study")
+activate Svc
+Svc -> Repo ** : NodeStorageRepository(project_dir)
+Repo -> FS : mkdir nodes/ (if missing)
+Svc -> Repo : load_graph()
+activate Repo
+Repo -> G ** : ExperimentGraph()
+loop for each *.md in nodes/
+  Repo -> FS : read text
+  Repo -> Repo : _deserialize(text)\n(yaml.safe_load frontmatter + body)
+  Repo -> N ** : ExperimentNode(...), ResultCard.from_dict(...)
+  Repo -> G : add_node(node)
+end
+loop for each node, each pid in node.parent_ids
+  Repo -> G : get_node(pid).child_ids.append(node.node_id)
+end
+Repo --> Svc : graph
+deactivate Repo
+Svc --> UI : NotebookService
+deactivate Svc
+UI -> Svc : graph_mermaid()
+Svc -> G : to_mermaid()
+G --> Svc : mermaid text
+Svc --> UI : mermaid text
+UI --> Researcher : render ui.mermaid (zoomable)
+@enduml
+
+@startuml SD-01_create_experiment
+title SD-01 UC-01 Create Experiment
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentNode as N
+participant ExperimentGraph as G
+participant NodeStorageRepository as Repo
+
+Researcher -> UI : New Experiment\n(title, version, seed, experimenter, notes, parameters)
+UI -> Svc : create_experiment(title, version, seed,\nexperimenter, notes, parameters)
+activate Svc
+Svc -> N : create(title, version, seed, experimenter, notes, parameters)
+alt title empty or invalid parameter
+  N --> Svc : raise InvalidFieldError
+  Svc --> UI : InvalidFieldError
+  UI --> Researcher : ui.notify("title must not be empty")
+else valid
+  N -> N : node_id = "exp-" + 8 hex\nstatus = PLANNED\ncreated_at = updated_at = now
+  N --> Svc : node
+  Svc -> G : add_node(node)
+  Svc -> Repo : save(node)
+  alt OSError
+    Repo --> Svc : raise OSError
+    Svc -> G : remove_node(node.node_id)
+    Svc --> UI : OSError
+    UI --> Researcher : ui.notify("Could not save experiment")
+  else saved
+    Repo --> Svc : ok
+    Svc --> UI : node
+    UI -> Svc : graph_mermaid()
+    UI --> Researcher : new PLANNED root shown
+  end
+end
+deactivate Svc
+@enduml
+
+@startuml SD-02_branch_experiment
+title SD-02 UC-02 Branch Experiment (parameter inheritance)
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant "parent:ExperimentNode" as P
+participant "child:ExperimentNode" as C
+participant NodeStorageRepository as Repo
+
+Researcher -> UI : click node -> Branch Experiment\n(overrides e.g. {"version": "v1.3", "parameters": {"lr": 0.01}})
+UI -> Svc : branch_experiment(parent_id, overrides)
+activate Svc
+Svc -> G : branch(parent_id)
+G -> G : get_node(parent_id)
+alt not found
+  G --> Svc : raise NodeNotFoundError
+  Svc --> UI : NodeNotFoundError
+  UI --> Researcher : ui.notify + reload graph
+else found
+  G -> P : branch_child()
+  activate P
+  P -> C ** : ExperimentNode.create(title + " (branch)",\nversion, seed,\nparameters = deepcopy(self.parameters))
+  P --> G : child (PLANNED)
+  deactivate P
+  G -> G : add_node(child)
+  G -> G : link(parent_id, child.node_id)
+  G --> Svc : child
+  opt overrides given
+    Svc -> C : update_fields(**field_overrides)
+    loop for key, value in parameter overrides
+      Svc -> C : set_parameter(key, value)
+    end
+    alt InvalidFieldError
+      Svc -> G : remove_node(child.node_id)
+      Svc --> UI : InvalidFieldError
+    end
+  end
+  Svc -> Repo : save(child)
+  note right : parent file unchanged:\nchild_ids are not persisted (PR-04)
+  Svc --> UI : child
+  UI --> Researcher : open child dialog with\ninherited parameters pre-filled
+end
+deactivate Svc
+@enduml
+
+@startuml SD-03_link_cycle_rejection
+title SD-03 UC-02 A2 Link Experiments (cycle rejection)
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant "child:ExperimentNode" as C
+participant NodeStorageRepository as Repo
+
+Researcher -> UI : Link to parent... (parent_id, child_id)
+UI -> Svc : link_experiments(parent_id, child_id)
+activate Svc
+Svc -> G : link(parent_id, child_id)
+G -> G : get_node(parent_id), get_node(child_id)
+G -> G : would_create_cycle(parent_id, child_id)\n(parent == child or child reaches parent via child_ids)
+alt cycle
+  G --> Svc : raise CycleDetectedError
+  Svc --> UI : CycleDetectedError
+  UI --> Researcher : ui.notify("Link would create a cycle")
+else edge already exists
+  G --> Svc : return (no-op)
+else ok
+  G -> G : parent.child_ids.append(child_id)\nchild.parent_ids.append(parent_id)
+  G --> Svc : ok
+  Svc -> Repo : save(child)
+  Svc --> UI : ok
+  UI --> Researcher : graph shows new edge
+end
+deactivate Svc
+@enduml
+
+@startuml SD-04_run_and_finish
+title SD-04 UC-03 Start -> Record Results -> Finish
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant ExperimentNode as N
+participant MetricCard as M
+participant NodeStorageRepository as Repo
+
+== Start ==
+Researcher -> UI : Start
+UI -> Svc : start_experiment(node_id)
+activate Svc
+Svc -> G : get_node(node_id)
+G --> Svc : node
+Svc -> N : start()
+alt status != PLANNED
+  N --> Svc : raise InvalidStateError
+else experimenter is None (G1)
+  N --> Svc : raise ExperimenterRequiredError
+  Svc --> UI : ExperimenterRequiredError
+  UI --> Researcher : ui.notify("Assign an experimenter first")
+else ok
+  N -> N : status = IN_PROGRESS\nstarted_at = updated_at = now
+  Svc -> Repo : save(node)
+end
+deactivate Svc
+
+== Record result ==
+Researcher -> UI : Add Result -> Metric card\n(accuracy=0.91, f1=0.90)
+UI -> M ** : MetricCard("Validation", {"accuracy": 0.91, "f1": 0.90})
+note right of M : empty / non-numeric metrics\n-> InvalidFieldError (INV-11)
+UI -> Svc : add_result(node_id, card)
+activate Svc
+Svc -> G : get_node(node_id)
+Svc -> N : add_result(card)
+alt status == PLANNED (G5)
+  N --> Svc : raise InvalidStateError
+else ok
+  N -> N : results.append(card); updated_at = now
+  Svc -> Repo : save(node)
+end
+deactivate Svc
+
+== Finish ==
+Researcher -> UI : Finish
+UI -> Svc : finish_experiment(node_id)
+activate Svc
+Svc -> G : get_node(node_id)
+Svc -> N : finish()
+activate N
+alt status != IN_PROGRESS
+  N --> Svc : raise InvalidStateError
+else has_results()
+  N -> N : complete()\nstatus = COMPLETED; ended_at = now
+  N --> Svc : NodeStatus.COMPLETED
+else no results (G3)
+  N -> N : status = ABANDONED; ended_at = now
+  N --> Svc : NodeStatus.ABANDONED
+end
+deactivate N
+Svc -> Repo : save(node)
+Svc --> UI : status
+UI --> Researcher : notify + recolour node\n("No results - marked Abandoned" if ABANDONED)
+deactivate Svc
+@enduml
+
+@startuml SD-05_resume
+title SD-05 UC-03 A3 Resume Abandoned Experiment
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant ExperimentNode as N
+participant NodeStorageRepository as Repo
+
+Researcher -> UI : Resume
+UI -> Svc : resume_experiment(node_id)
+activate Svc
+Svc -> G : get_node(node_id)
+G --> Svc : node
+Svc -> N : resume()
+alt status != ABANDONED (G4)
+  N --> Svc : raise InvalidStateError
+  Svc --> UI : InvalidStateError
+  UI --> Researcher : ui.notify("Only abandoned experiments can be resumed")
+else experimenter is None (G1)
+  N --> Svc : raise ExperimenterRequiredError
+  Svc --> UI : ExperimenterRequiredError
+else ok
+  N -> N : status = IN_PROGRESS\nended_at = None; updated_at = now
+  Svc -> Repo : save(node)
+  Svc --> UI : ok
+  UI --> Researcher : node shown as IN_PROGRESS
+end
+deactivate Svc
+@enduml
+
+@startuml SD-06_edit_completed
+title SD-06 UC-04 Edit Completed Experiment
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant "node:ExperimentNode\n(COMPLETED)" as N
+participant NodeStorageRepository as Repo
+
+Researcher -> UI : edit notes, change parameter, remove card
+UI -> Svc : update_experiment(node_id, notes="...")
+activate Svc
+Svc -> G : get_node(node_id)
+Svc -> N : update_fields(notes="...")
+N -> N : validate (title not empty)\nupdated_at = now\n(ended_at unchanged, INV-10)
+Svc -> Repo : save(node)
+deactivate Svc
+
+UI -> Svc : set_parameter(node_id, "batch_size", 128)
+activate Svc
+Svc -> N : set_parameter("batch_size", 128)
+Svc -> Repo : save(node)
+deactivate Svc
+
+UI -> Svc : remove_result(node_id, card_id)
+activate Svc
+Svc -> N : remove_result(card_id)
+alt status == COMPLETED and len(results) == 1 (G6)
+  N --> Svc : raise ResultsRequiredError
+  Svc --> UI : ResultsRequiredError
+  UI --> Researcher : ui.notify("A completed experiment needs at least one result")
+else ok
+  N -> N : results.remove(card); updated_at = now
+  Svc -> Repo : save(node)
+  Svc --> UI : ok
+end
+deactivate Svc
+@enduml
+
+@startuml SD-07_delete
+title SD-07 UC-04 Delete Experiment
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant ExperimentGraph as G
+participant NodeStorageRepository as Repo
+database "nodes/*.md" as FS
+
+Researcher -> UI : Delete (confirm "permanent")
+UI -> Svc : delete_experiment(node_id, cascade=False)
+activate Svc
+Svc -> G : remove_node(node_id, cascade=False)
+activate G
+alt node has children
+  G --> Svc : raise HasChildrenError(child_ids)
+  Svc --> UI : HasChildrenError
+  UI --> Researcher : "Delete whole branch?"
+  Researcher -> UI : confirm
+  UI -> Svc : delete_experiment(node_id, cascade=True)
+  Svc -> G : remove_node(node_id, cascade=True)
+  G -> G : collect subtree; keep descendants that\nhave a parent outside the subtree (unlink only)
+end
+G -> G : unlink from parents/children;\ndelete nodes from _nodes
+G --> Svc : removed_ids
+deactivate G
+loop for id in removed_ids
+  Svc -> Repo : delete(id)
+  Repo -> FS : unlink nodes/<id>.md
+end
+loop for each surviving node whose parent_ids changed
+  Svc -> Repo : save(node)
+end
+Svc --> UI : removed_ids
+UI --> Researcher : graph redrawn
+deactivate Svc
+@enduml
+
+@startuml SD-08_search
+title SD-08 UC-05 Search & Filter
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant SearchQuery as Q
+participant GraphSearchEngine as E
+participant ExperimentGraph as G
+participant FilterCriterion as F
+
+Researcher -> UI : keyword "plateau",\nstatus = COMPLETED, accuracy >= 0.9
+UI -> F ** : FilterCriterion("metric", "accuracy", CompareOp.GTE, 0.9)
+note right of F : non-numeric value with ordering op\n-> InvalidFieldError
+UI -> Q ** : SearchQuery(keyword="plateau",\nstatuses={COMPLETED}, criteria=[F])
+UI -> Svc : search(query)
+activate Svc
+Svc -> E : search(graph, query)
+activate E
+E -> G : all_nodes()
+G --> E : nodes
+loop for each node
+  E -> E : _matches(node, query)
+  E -> E : _matches_keyword(node, "plateau")\n(notes or title, case-insensitive)
+  E -> E : node.status in statuses
+  E -> F : evaluate(node)
+  F --> E : bool
+end
+E --> Svc : matches (sorted by created_at, node_id)
+deactivate E
+Svc --> UI : matches
+UI -> Svc : graph_mermaid(highlight={ids})
+Svc -> G : to_mermaid(highlight)
+UI --> Researcher : result list + highlighted nodes
+deactivate Svc
+@enduml
+
+@startuml SD-09_export
+title SD-09 UC-06 Export Branch or Tree
+autonumber
+actor Researcher
+boundary "app.py\n(NiceGUI)" as UI
+control NotebookService as Svc
+participant GraphExporter as X
+participant ExperimentGraph as G
+database "exports/" as FS
+
+Researcher -> UI : Export -> This branch -> Markdown
+UI -> Svc : export(root_id, ExportFormat.MARKDOWN)
+activate Svc
+Svc -> X : export(graph, root_id, MARKDOWN, project_dir / "exports")
+activate X
+alt root_id is None
+  X -> G : all_nodes() (roots first, topological)
+else branch
+  X -> G : subtree(root_id)
+  alt unknown id
+    G --> X : raise NodeNotFoundError
+    X --> Svc : NodeNotFoundError
+    Svc --> UI : NodeNotFoundError
+  end
+end
+G --> X : nodes
+alt fmt == MARKDOWN
+  X -> X : _to_markdown(nodes)
+else fmt == CSV
+  X -> X : _to_csv(nodes)
+end
+X -> FS : write <root_id|tree>_<timestamp>.<md|csv>
+X --> Svc : path
+deactivate X
+Svc --> UI : path
+UI --> Researcher : ui.download(path)
+deactivate Svc
+@enduml
