@@ -1,251 +1,124 @@
-# 01 — Problem Brief: Graph-Based Experimenters' Notebook
+# 01 Problem Brief: Graph-Based Experimenters' Notebook
 
-| Item | Value |
-|---|---|
-| Course | Production Management Systems — Final Capstone, Option B |
-| Milestone | M1 — `git commit -m "M1: Problem brief, Use Cases, CRC"` |
-| Source | Stakeholder interview (feature points 1–7) + Capstone handout (Option B) |
-| Tech stack (locked in `AGENTS.md`) | Python 3.11+, PyYAML, pytest, NiceGUI (`ui.mermaid`) |
+**Project:** Final Project Option B
+**Stakeholder:** Prof. Loke (research lead), interviewed for this project
+**Sources:** stakeholder interview recording; course brief "Final Capstone Briefs (Student Handout)", Option B
+**System to be built:** Experiment Notebook web app
+**Rule for conflicts:** where the interview and the course brief disagree, this brief follows **Prof. Loke**. Section 7 lists every such conflict and the reason.
 
 ---
 
-## 1. Stakeholder Context
+## 1. Problem statement
 
-Empirical researchers run their experiments step by step. One baseline run often branches into several variations whenever the **code/version** or the **parameters** change. Linear notebooks (paper, Word, Jupyter, spreadsheets) hide this branching lineage. Experiments that are only *planned* are easily forgotten.
+Researchers, mostly in computer science and AI, run many variations of the same experiment. One baseline run is repeated with different parameters, program versions, and random seeds, and each variation can spawn further variations. Today these runs live in linear notebooks, spreadsheets, or loose files. As a result:
 
-The stakeholder wants a **lightweight, single-user notebook**. Each experiment is a node in a graph. Each node is stored as a human-readable Markdown file. The notebook must show the experiment tree, support planned (incomplete) experiments, and let the user search and export results.
+- **Lineage is lost.** It is hard to see which run was derived from which, and which parameter changed between them.
+- **Planned runs are forgotten.** Experiments that were intended but not yet executed have no place to live, and nobody remembers who was supposed to run them.
+- **Results are inconsistent.** Each run records results in a different format: sometimes a single accuracy number, sometimes a table, sometimes free text.
+- **Finding and comparing past work is slow.** There is no way to search notes, to ask "which completed runs reached accuracy above 0.9?", or to put two runs side by side.
+- **Unfinished runs pollute the record.** Runs that ended without results look the same as finished ones.
 
-## 2. Problem Statement
+The planned Experimenters' Notebook will record every experiment as a node in a branching graph, track each one through a clear lifecycle, and make the whole history searchable, comparable, and exportable.
 
-> Researchers cannot see *how* their experiments relate to each other, cannot track which ideas are still planned, and cannot quickly find or export results across a growing tree of runs.
+## 2. Stakeholders and users
+
+| Stakeholder | Interest |
+|-------------|----------|
+| Researcher (primary user, the only actor) | Record runs quickly, branch from earlier runs without retyping parameters, attach results in any format, find and compare old runs. |
+| Prof. Loke (research lead) | Reproducibility (seed and version recorded), visible lineage, planned work that can be assigned, results exportable per branch or for the whole tree. |
+| Assigned researcher | Sees which planned experiments are assigned to them. "Person in charge" is a text field on the experiment. |
+
+Each researcher will log in with their own account and will only see their own projects.
 
 ## 3. Goals
 
-| ID | Goal | Interview ref. |
-|---|---|---|
-| G-1 | Record experiments in any domain (biology, chemistry, CS/AI, …). | §1 |
-| G-2 | Make branching lineage visible as an interactive graph. | §2 |
-| G-3 | Let users plan experiments now and complete them later. | §5 |
-| G-4 | Store flexible, user-defined parameters and results. | §3, §4 |
-| G-5 | Find experiments by keyword and by combined filters. | §7 |
-| G-6 | Export one branch or the whole tree to a file. | §7 |
+1. Keep each research project separate, with a name, description, due date, colour, and cover image.
+2. Record each experiment with title, code (for example exp-011), date and time, random seed, software version, algorithm, notes, person in charge, run progress, and free-form parameters.
+3. Plan future experiments in advance: every new experiment starts as **Planned**.
+4. Branch an experiment into a child that **inherits the parent's parameters, seed, version, and algorithm**, which the user can then change or extend. Grid search creates one branch for every combination of parameter values and seeds.
+5. Track each experiment through five statuses: **Planned, In Progress, Paused, Completed, Abandoned**.
+6. Attach multiple results per experiment: metrics (accuracy, F1, AUC, loss, or a custom metric), free tables, and text attachments.
+7. Show the experiments as an interactive tree (code, title, status colour, and a chosen metric per node; zoom; click for details), with a graph view and a table view of the same data.
+8. Search by keyword in titles, notes, attachments, and tables, with optional combined filters.
+9. Compare 2 to 4 experiments side by side.
+10. Export one branch or the whole tree as a file, and import experiments from Markdown files.
 
 ## 4. Scope
 
-### 4.1 In scope (version 1)
+**In scope (first version)**
 
-1. **Projects**
-   - Projects are domain-agnostic.
-   - Each project is stored in **one folder**.
-   - There is **no hard limit** on the number of experiments per project.
-2. **Experiment records**
-   - Core metadata: title / algorithm name, version, random seed, timestamps, short notes, experimenter (person in charge).
-   - **Arbitrary user-defined parameters**: any key, any number, any YAML-serialisable value.
-3. **Branching**
-   - A user can branch a child from any experiment.
-   - The child **inherits a copy of all parent parameters**. The user can then change inherited values and add new parameters.
-4. **Results**
-   - One experiment can have **several result cards**.
-   - `MetricCard` holds quick metrics. Accuracy, F1 and AUC are suggested; any metric name is allowed.
-   - `TableCard` holds a free-form table with user-defined columns and rows.
-5. **Lifecycle**
-   - There are four states: **PLANNED, IN_PROGRESS, COMPLETED, ABANDONED** (ABANDONED also covers "paused").
-   - An ABANDONED experiment can be resumed.
-   - Experiments can be deleted. Deletion is permanent (no restore).
-6. **Editing**
-   - Every experiment stays editable, including COMPLETED ones.
-7. **Graph UI**
-   - A Mermaid DAG shows the experiments, coloured by status.
-   - Each node shows its title and date.
-   - The user can zoom in and out.
-   - Clicking a node opens a detail window.
-8. **Search**
-   - Keyword search over notes (and title).
-   - Optional combined filters (AND): status, experimenter, metric threshold, parameter value.
-9. **Export**
-   - Export a selected branch (a node and all its descendants) or the whole tree.
-   - Formats: Markdown or CSV.
+| Area | Features | Use cases |
+|------|----------|-----------|
+| Projects | Create, open, edit, delete; cover image up to 5 MB | UC-00 |
+| Experiments | Create (always Planned), edit at any status, delete without restore | UC-01, UC-04, UC-08 |
+| Branching | Child inherits parent parameters, seed, version, and algorithm, then overrides or adds; grid search over parameter values and 1, 3, or 5 seeds (at most 100 runs) | UC-02 |
+| Lifecycle | Start, pause, resume, abandon, restart, complete; complete without metrics gives Abandoned | UC-03 |
+| Results | Metrics (accuracy, F1, AUC, loss, custom; interim or final), free tables, text attachments; several per experiment | UC-04 |
+| Search | Keyword in title, notes, attachments, and tables (case-insensitive); filters by status, person in charge, date range, metric condition, parameter condition | UC-05 |
+| Export and import | One branch as CSV or Markdown; whole tree as CSV, JSON, or Markdown; import `.md` files | UC-06 |
+| Graph view | Tree with code, title, status colour, and metric per node; zoom; click to highlight path and open details; graph and table views | UC-07 |
+| Compare | 2 to 4 experiments side by side; differing values and best metric marked; metric charts; "only differences" option | UC-09 |
 
-### 4.2 Out of scope (version 1)
+**Out of scope (first version)**
 
-| Excluded | Reason |
-|---|---|
-| Image or plot attachments, binary files | Stakeholder: text and tables only for now (§4). |
-| Login, passwords, user accounts, audit trail | Single-user, open access (§6). |
-| Restoring deleted experiments (trash bin) | Stakeholder: no restore needed (§5). |
-| Automatic expiry or locking of old experiments | Stakeholder: experiments stay open indefinitely (§5). |
-| Running experiments or calling external tools | The notebook only *records* experiments. |
-| Multi-user concurrency / file locking | Single-user tool. |
+- Image or chart attachments on experiments (Prof. Loke: text and tables first).
+- Sharing projects between accounts, roles, or permissions.
+- Automatic expiry, timeouts, or auto-locking of experiments.
+- Restore or undo after delete.
+- Running experiments from the app; the notebook only records them.
 
-## 5. Actors
+## 5. Domain invariants
 
-| Actor | Description |
-|---|---|
-| **Researcher** (primary) | The single user. Creates, plans, runs, edits, searches and exports experiments. No authentication. |
-| **File System** (secondary) | Stores the project folder and the `.md` node files. |
+These rules must hold at all times. Each one will be owned by a class in `04_class_diagram_simple.puml` and will have at least one test that fails if the rule is removed.
 
-> The **experimenter** field is a free-text label for the person in charge of a run. It is *not* a user account and grants no permissions.
+| ID | Invariant | Owned by | What happens otherwise |
+|----|-----------|----------|------------------------|
+| I1 | Status changes only follow the lifecycle: Planned to In Progress or Abandoned; In Progress to Paused, Completed, or Abandoned; Paused to In Progress or Abandoned; Abandoned to In Progress. Completed is final. | `StatusController.ALLOWED_TRANSITIONS`, `can_change()` | The change is rejected and the status stays the same. |
+| I2 | An experiment that is completed without at least one metric becomes **Abandoned**, never Completed. | `StatusController.complete()`, `ExperimentNode.has_metrics()` | The status is redirected to Abandoned and the researcher is told why. |
+| I3 | Every new experiment starts as **Planned**. A branched child also gets a copy of the parent's parameters, seed, version, and algorithm at the moment of branching; results are not copied, and later changes to the parent do not affect the child. | `ExperimentGraph.branch_child()`, `branch_grid()` | (none) |
+| I4 | Parent-child links never form a cycle. A child is always added under an existing experiment. | `ExperimentGraph` | The link is rejected. |
+| I5 | Every experiment has a non-empty title; the random seed, if given, is a whole number; progress is 0 to 100; metric values are numbers; a project name is not empty; a cover image is at most 5 MB. | `ExperimentNode`, `ResultCard`, `ProjectRepository` | Nothing is saved and the reason is shown. |
+| I6 | A grid search has at least one parameter with at least one value and creates at most 100 experiments. | `ExperimentGraph.branch_grid()` | Nothing is created and the reason is shown. |
+| I7 | The execution time is set the first time an experiment is started and is not overwritten by later resumes. The completion time is set when it is completed and is read-only afterwards. | `StatusController.start()`, `complete()` | (none) |
+| I8 | Editing details, parameters, and results is allowed in **every** status, including Completed. | (no lock exists by design) | (none) |
+| I9 | Deleting an experiment removes it and its links; its children are kept. | `ExperimentGraph.remove_node()` | (none) |
 
-## 6. Glossary
+## 6. Persistence rules
 
-| Term | Meaning |
-|---|---|
-| **Project** | One folder that holds one experiment graph. |
-| **Experiment / Node** | One run (or one planned run), represented by an `ExperimentNode`. |
-| **Branch (verb)** | Create a new PLANNED child that inherits the parent's parameters. |
-| **Branch (noun)** | A node together with all its descendants. Used for export. |
-| **Tree / Graph** | All nodes in a project, linked parent → child. A node normally has one parent. Extra parent links are allowed, as long as the graph stays acyclic (a DAG). |
-| **Result card** | One block of results attached to an experiment: a `MetricCard` or a `TableCard`. |
-| **Finish** | End an IN_PROGRESS experiment. It becomes COMPLETED if it has results and ABANDONED if it has none. |
+- **Database:** MySQL, accessed through Prisma. It will store accounts, projects, experiments, and the parent-child edges between experiments.
+- **File mirror:** every experiment will also be written as plain, human-readable files in one folder per project:
 
-## 7. Core Domain Entities (summary)
+  ```
+  storage/
+    projects/
+      <project-slug>/
+        exp-001.md     # YAML front matter with every field, then notes, attachments and tables
+        exp-001.json   # the same experiment as one JSON object
+  ```
 
-These are the seven core classes. Full detail is in `03_crc_cards.md` and `04_class_diagram.puml`.
+- **Experiment fields:** id, code, title, status, algorithm, software version, random seed, person in charge, progress, notes, parameters, metrics (with interim flag), tables, attachments, created, executed and completed times, and parent and child links.
+- **When data is written:** every successful change will be saved immediately to the database and the experiment's mirror files. A failed validation will write nothing.
+- **Deletion:** deleting an experiment will remove its record, its links, and its files; its children stay. Deleting a project will remove all of its experiments and files. There is no restore.
+- **Loading:** opening a project will read its experiments and edges and rebuild the full graph.
+- **Limits:** no fixed cap on experiments per project (typical use is 20 to 30); a single grid search creates at most 100.
+- **Access:** only `ProjectRepository` will read or write stored data. The UI will never touch the database or files directly.
 
-| Class | Role |
-|---|---|
-| `ExperimentNode` | Experiment data, plus the state machine and its guards. |
-| `ResultCard` (abstract) → `MetricCard`, `TableCard` | One result block. A node can have several. |
-| `ExperimentGraph` | Holds the nodes and edges, enforces acyclicity, handles branching, deletion and subtrees. |
-| `NodeStorageRepository` | Saves and loads each node as `<project>/nodes/<node_id>.md` (YAML frontmatter + Markdown notes). |
-| `GraphSearchEngine` | Runs keyword search and combined filters (`SearchQuery`, `FilterCriterion`). |
-| `GraphExporter` | Writes a branch or the whole tree to a `.md` or `.csv` file. |
-| `NotebookService` | Facade used by the UI. Coordinates the domain classes and saves after every change. |
+## 7. Decisions where the interview overrides the course brief
 
-Supporting types:
+| # | Topic | Course brief | Prof. Loke (adopted) | Reason and impact |
+|---|-------|--------------|----------------------|-------------------|
+| 1 | Storage | One `.md` file per node with YAML front matter | MySQL database, mirrored to one `.md` (YAML front matter) and one `.json` file per experiment, one folder per project | Prof. Loke asked for JSON. The `.md` mirror keeps the brief's one human-readable file per node, and the `.json` mirror meets the stakeholder's request. |
+| 2 | Editing after Completed | Parameters become immutable; new parameters require branching | All fields stay editable at any status; only the completion time is locked | Prof. Loke said strict locks are unnecessary and past runs must be revisable. The lost guard is replaced by I1, I2, I5, and I6, which keep at least three tested guards. |
+| 3 | Number of statuses | 4: Planned, In Progress, Completed, Abandoned | 5: adds Paused | Requested by the stakeholder. Still meets the "at least 4 states" requirement. |
+| 4 | Leaving Abandoned | Terminal | Abandoned can return to In Progress; Completed stays final | Requested by the stakeholder. |
+| 5 | Finishing without results | Transition to Completed is rejected | Experiment becomes Abandoned automatically | Prof. Loke's rule. Still a tested guard (I2): with the rule removed, the test expecting Abandoned fails. |
+| 6 | Graph shape | DAG; a node may have many parents | Branching tree with parameter inheritance | An experiment is either a root or branched from exactly one parent. Comparing runs (UC-09) covers the need to relate runs from different branches. The cycle guard stays (I4). |
+| 7 | Domain focus | General empirical experiments | General, but mainly CS/AI | Adds random seed, software version, algorithm, person in charge, ML metrics (accuracy, F1, AUC, loss), and grid search. |
 
-- **Enums:** `NodeStatus`, `ExportFormat`, `CompareOp`
-- **Value objects:** `SearchQuery`, `FilterCriterion`
-- **Exceptions:** `NotebookError` and its subclasses
+Everything the interview did not address follows the course brief: PlantUML diagrams, the milestone and Git-tag workflow, automated tests, and a UI that delegates all business logic to `NotebookService`. The app will be built in TypeScript: Express, Prisma, and MySQL on the back end, React with Vite on the front end, and vitest for tests.
 
-## 8. Lifecycle (State Machine)
+## 8. Related artifacts
 
-```
-           start [experimenter set]                 finish [has results]
-PLANNED ───────────────────────────► IN_PROGRESS ─────────────────────► COMPLETED
-   │                                   │      ▲
-   │ abandon                 abandon / │      │ resume [experimenter set]
-   │                finish [no results]│      │
-   └──────────────────────────────►  ABANDONED ┘
-```
-
-| From | Event | Guard | To |
-|---|---|---|---|
-| PLANNED | `start()` | experimenter is set (G-STATE-1) | IN_PROGRESS |
-| PLANNED | `abandon()` | — | ABANDONED |
-| IN_PROGRESS | `complete()` | at least one result card (G-STATE-2) | COMPLETED |
-| IN_PROGRESS | `finish()` | has results → | COMPLETED |
-| IN_PROGRESS | `finish()` | no results → (G-STATE-3) | ABANDONED |
-| IN_PROGRESS | `abandon()` | — | ABANDONED |
-| ABANDONED | `resume()` | experimenter is set | IN_PROGRESS |
-| COMPLETED | — | no status transitions; fields stay editable | — |
-| any | delete | node has no children, or `cascade=True` (G-GRAPH-2) | (removed) |
-
-Any other transition raises `InvalidStateError`.
-
-## 9. Domain Invariants
-
-| ID | Invariant | Enforced by | Error |
-|---|---|---|---|
-| INV-01 | The experiment graph is always acyclic, and no node is its own parent. | `ExperimentGraph.link()` | `CycleDetectedError` |
-| INV-02 | `title` is never empty or whitespace only. | `ExperimentNode.create()`, `update_fields()` | `InvalidFieldError` |
-| INV-03 | A PLANNED node has no result cards and no `started_at`. | `add_result()` | `InvalidStateError` |
-| INV-04 | A node can enter IN_PROGRESS (via `start` or `resume`) only if `experimenter` is set. | `start()`, `resume()` | `ExperimenterRequiredError` |
-| INV-05 | A COMPLETED node always has at least one non-empty result card. This holds both when it is completed and afterwards: removing its last card is rejected. | `complete()`, `remove_result()` | `ResultsRequiredError` |
-| INV-06 | `finish()` never produces COMPLETED without results. It routes to ABANDONED instead. | `finish()` | — |
-| INV-07 | Only an ABANDONED node can be resumed. | `resume()` | `InvalidStateError` |
-| INV-08 | A branched child gets a **deep copy** of its parent's parameters. Later edits on either node never affect the other. | `branch_child()` | — |
-| INV-09 | Every id in `parent_ids` or `child_ids` refers to a node in the graph. Deleting a node that has children requires `cascade=True`. | `ExperimentGraph.remove_node()` | `HasChildrenError`, `NodeNotFoundError` |
-| INV-10 | `ended_at` is set once, when the node reaches COMPLETED or ABANDONED from IN_PROGRESS, and later field edits never change it. Edits update `updated_at` only. Resuming clears `ended_at`. | `ExperimentNode` | — |
-| INV-11 | A result card is never empty. A `MetricCard` has at least one metric, and every value is numeric. A `TableCard` has at least one column, and every row has exactly as many cells as there are columns. | `MetricCard`, `TableCard` | `InvalidFieldError` |
-| INV-12 | Status never changes automatically over time. There is no expiry and no auto-abandon. | (no timer exists) | — |
-| INV-13 | Parameter keys are non-empty strings. Values must be YAML-serialisable scalars, lists or dicts. | `set_parameter()` | `InvalidFieldError` |
-
-## 10. Persistence Rules
-
-| ID | Rule |
-|---|---|
-| PR-01 | One project = one folder: `<workspace>/<project_name>/`. |
-| PR-02 | Each node is one file: `<project>/nodes/<node_id>.md`. `node_id` has the form `exp-` + 8 hex characters, for example `exp-3fa91c0d`. |
-| PR-03 | File format: YAML frontmatter (metadata, parameters, results, `parent_ids`) between `---` lines, followed by a Markdown body that holds `notes`. The file is parsed **only** with `yaml.safe_load` / `yaml.safe_dump` (no regex parsing). |
-| PR-04 | `child_ids` are **not stored**. They are rebuilt from `parent_ids` when the graph is loaded, so the edge data has a single source of truth. |
-| PR-05 | Every successful change is saved immediately (write-through). This includes create, edit, status change, result change, link and branch. A failed guard writes nothing. |
-| PR-06 | Deleting a node deletes its `.md` file and removes its id from the children's `parent_ids`. With cascade, every descendant's file is deleted too. |
-| PR-07 | Exports are written to `<project>/exports/<root-or-tree>_<timestamp>.<md\|csv>`. |
-| PR-08 | Timestamps are stored in ISO-8601 format, local time, with seconds. |
-| PR-09 | There is no limit on the number of node files. Loading reads every `*.md` file in `nodes/`. |
-
-**Example node file** (`nodes/exp-3fa91c0d.md`)
-
-```markdown
----
-node_id: exp-3fa91c0d
-title: ResNet18 baseline
-version: v1.2
-seed: 42
-experimenter: Alice
-status: COMPLETED
-created_at: '2026-12-10T09:15:00'
-started_at: '2026-12-10T09:20:00'
-ended_at: '2026-12-10T11:02:31'
-updated_at: '2026-12-11T08:00:00'
-parent_ids: []
-parameters:
-  learning_rate: 0.001
-  batch_size: 64
-  optimizer: adam
-results:
-  - card_id: card-1a2b
-    kind: metric
-    title: Validation
-    metrics: {accuracy: 0.912, f1: 0.903, auc: 0.957}
-  - card_id: card-9f8e
-    kind: table
-    title: Per-class accuracy
-    columns: [class, accuracy]
-    rows: [[cat, 0.93], [dog, 0.89]]
----
-Baseline run on CIFAR-10. Loss plateaued after epoch 30.
-```
-
-## 11. User Interface Requirements (NiceGUI)
-
-| ID | Requirement |
-|---|---|
-| UI-01 | Project picker: list the project folders in the workspace and create a new project folder. |
-| UI-02 | `ui.mermaid` flowchart of the graph. Each node is coloured by status and labelled with its title and date (`created_at`, or `ended_at` when set). |
-| UI-03 | Zoom in, zoom out and reset buttons (CSS scale on the graph container). |
-| UI-04 | Clicking a graph node opens a detail dialog. The dialog shows the metadata, editable parameters, result cards, notes and lifecycle buttons (Start / Finish / Abandon / Resume / Delete). |
-| UI-05 | A **Branch Experiment** button in the detail dialog. |
-| UI-06 | Search bar (keyword) and filter panel (status, experimenter, metric/parameter criteria). Matching nodes are highlighted in the graph and listed in a table. |
-| UI-07 | Export menu: "This branch" or "Whole tree", in Markdown or CSV. The file is offered for download. |
-| UI-08 | Every domain exception is shown as a `ui.notify` message. The UI contains **no** business logic and never reads or writes files directly. |
-
-## 12. Non-Functional Requirements
-
-| ID | Requirement |
-|---|---|
-| NFR-01 | Files are plain text and human-readable. They can be inspected and versioned with git. |
-| NFR-02 | All domain tests run offline using pytest `tmp_path`. |
-| NFR-03 | With about 500 nodes, loading the graph and running a search each take under 2 seconds on a student laptop. |
-| NFR-04 | No authentication. Anyone with access to the program or URL can view and edit. |
-
-## 13. Stakeholder Decisions That Change the Handout
-
-| Handout (preliminary idea) | Interview decision | Design result |
-|---|---|---|
-| "Once COMPLETED, parameters become immutable." | Users must be able to edit **any** past record, even a completed one (§6). | Parameters and fields stay editable in every status. Branching is still the recommended way to try new parameters, but it is not forced. Instead, the COMPLETED guard protects **results**: a completed node can never lose its last result card (INV-05). |
-| "COMPLETED (timestamp locked)" | Records are editable. | `ended_at` is set once and is not changed by later edits; `updated_at` records edits (INV-10). |
-| States: PLANNED → IN_PROGRESS → COMPLETED or ABANDONED | Abandoned/Paused can be restarted, and an experiment with no results counts as Abandoned. | Added `resume()` (ABANDONED → IN_PROGRESS) and the smart `finish()` routing. |
-| Planned items "easily forgotten" | Planned experiments may be assigned to someone. | `experimenter` is optional while PLANNED and required to start. |
-| Images / graphs as results | Text and tables only for now. | Only `MetricCard` and `TableCard` exist. `ResultCard` is abstract, so other card types can be added later. |
-
-## 14. Assumptions and Open Questions
-
-| ID | Assumption / question | Current decision |
-|---|---|---|
-| A-1 | Can a COMPLETED experiment be reopened? | No. It stays COMPLETED but editable. A new run should be a branch. |
-| A-2 | What happens when a node with children is deleted? | It is rejected unless the user confirms cascade (delete the whole branch). |
-| A-3 | Which values does a branch inherit besides parameters? | Title (with the suffix " (branch)"), version and seed. Notes, results and experimenter start empty. |
-| A-4 | When an experiment has several metric cards, which value does a metric filter use? | The first card, in card order, that contains that metric. |
-| A-5 | Keyword search scope | Case-insensitive substring search over `notes` and `title`. |
+- `02_use_cases.md`, `02_use_case_diagram.puml`: use cases UC-00 to UC-09
+- `03_crc_cards.md`: CRC cards for the 10 classes
+- `04_class_diagram_simple.puml`: classes named in Sections 5 and 6, with role stereotypes
