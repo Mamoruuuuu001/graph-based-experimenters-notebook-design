@@ -111,17 +111,18 @@ The primary actor is the Researcher, who interacts with the system through a sha
 
 The following table summarizes the use cases represented in the Use Case Diagram.
 
-|ID	    | Use Case	                        | Description
-|UC-00	| Create / Open Project	            | Create a new research project or open an existing project. Each project maintains its own experiment records.
-|UC-01	| Create Experiment	                | Create a new experiment record with its initial information and save it with Planned status.
-|UC-02	| Branch Experiment	                | Create a child experiment based on an existing experiment, inheriting its parameters and selected metadata.
-|UC-03	| Change Experiment Status	        | Manage the experiment lifecycle by starting, pausing, resuming, abandoning, or completing an experiment.
-|UC-04	| Edit Experiment & Record Results	| Update experiment information and record experimental results, including metrics, tables, and text.
-|UC-05	| Search Experiments	              | Find experiments using keywords and available filters.
-|UC-06	| Export Branch or Tree	            | Export an individual experiment branch or the entire experiment tree into supported file formats.
-|UC-07	| View Experiment Graph	            | Explore experiment relationships through a graph visualization, including zooming and opening experiment details.
-|UC-08	| Delete Experiment	                | Permanently delete an experiment record while preserving its descendants.
-|UC-09	| Compare Experiments	              | Compare two to four experiments side by side to identify differences in parameters and results.
+| ID | Use Case | Description |
+|---|---|---|
+| UC-00 | Create / Open Project | Create a new research project or open an existing project. Each project maintains its own experiment records. |
+| UC-01 | Create Experiment | Create a new experiment record with its initial information and save it with Planned status. |
+| UC-02 | Branch Experiment | Create a child experiment based on an existing experiment, inheriting its parameters and selected metadata. |
+| UC-03 | Change Experiment Status | Manage the experiment lifecycle by starting, pausing, resuming, abandoning, or completing an experiment. |
+| UC-04 | Edit Experiment & Record Results | Update experiment information and record experimental results, including metrics, tables, and text. |
+| UC-05 | Search Experiments | Find experiments using keywords and available filters. |
+| UC-06 | Export Branch or Tree | Export an individual experiment branch or the entire experiment tree into supported file formats. |
+| UC-07 | View Experiment Graph | Explore experiment relationships through a graph visualization, including zooming and opening experiment details. |
+| UC-08 | Delete Experiment | Permanently delete an experiment record while preserving its descendants. |
+| UC-09 | Compare Experiments | Compare two to four experiments side by side to identify differences in parameters and results. |
 
 Some use cases also contain optional or conditional extensions:
 - Assign Person in Charge extends UC-01 when the researcher wants to assign responsibility during experiment creation.
@@ -194,17 +195,18 @@ This section describes the requirements from the Researcher's perspective. Each 
 - **7.3 Acceptance Criteria**
 The following acceptance criteria provide high-level conditions for determining whether the main use cases work as expected.
 
-|Use Case   | Acceptance Criteria
-|UC-00	    | A researcher can create a project with a valid name and open an existing project to access its experiments.
-|UC-01	    | A researcher can create an experiment with a valid title, enter its metadata and parameters, and save it with Planned status.
-|UC-02	    | A researcher can branch an existing experiment, and the child receives the correct inherited information without inheriting the parent's results. Invalid or excessive grid search requests are rejected.
-|UC-03	    | A researcher can perform valid lifecycle transitions. Invalid transitions are rejected, and completing an experiment without numerical metrics results in Abandoned status.
-|UC-04	    | A researcher can edit experiment details and record multiple metrics, tables, and text results. Completed experiments remain editable without changing their status or completion timestamp.
-|UC-05	    | A researcher can search by keyword and apply multiple filters to narrow down the experiment results.
-|UC-06	    | A researcher can export a selected branch or the entire experiment tree in the supported formats while preserving relevant experiment information and relationships.
-|UC-07	    | A researcher can view the experiment graph, zoom in and out, and select a node to inspect its details.
-|UC-08	    | A researcher can permanently delete an experiment, while its descendant experiments remain available.
-|UC-09	    | A researcher can compare two to four experiments side by side and identify differences in their parameters and results.
+| Use Case | Acceptance Criteria |
+|---|---|
+| UC-00 | A researcher can create a project with a valid name and open an existing project to access its experiments. |
+| UC-01 | A researcher can create an experiment with a valid title, enter its metadata and parameters, and save it with Planned status. |
+| UC-02 | A researcher can branch an existing experiment, and the child receives the correct inherited information without inheriting the parent's results. Invalid or excessive grid search requests are rejected. |
+| UC-03 | A researcher can perform valid lifecycle transitions. Invalid transitions are rejected, and completing an experiment without numerical metrics results in Abandoned status. |
+| UC-04 | A researcher can edit experiment details and record multiple metrics, tables, and text results. Completed experiments remain editable without changing their status or completion timestamp. |
+| UC-05 | A researcher can search by keyword and apply multiple filters to narrow down the experiment results. |
+| UC-06 | A researcher can export a selected branch or the entire experiment tree in the supported formats while preserving relevant experiment information and relationships. |
+| UC-07 | A researcher can view the experiment graph, zoom in and out, and select a node to inspect its details. |
+| UC-08 | A researcher can permanently delete an experiment, while its descendant experiments remain available. |
+| UC-09 | A researcher can compare two to four experiments side by side and identify differences in their parameters and results. |
 
 ## 8. Proposed Solution & Workflow
 
@@ -252,16 +254,17 @@ The success of Experiment Notebook will be evaluated based on whether the system
 
 The following criteria define the expected outcomes of the project.
 
-|ID     |	Success Criteria	                | Measurement / Expected Outcome
-|SC-01  |	Project Organization	            | Researchers can create and open separate projects, with experiment records organized under the correct project.
-|SC-02	| Experiment Record Creation	      | Researchers can create an experiment with the required information, and every new experiment is automatically assigned Planned status.
-|SC-03	| Experiment Lineage	              | Researchers can create child experiments that inherit the correct parent information, while maintaining clear parent-child relationships without creating graph cycles.
-|SC-04	| Experiment Lifecycle Management	  | The system supports all five experiment statuses and prevents invalid status transitions.
-|SC-05	| Result Documentation	            | Researchers can record multiple numerical metrics, customizable tables, and text-based observations for an experiment.
-|SC-06	| Experiment Search	                | Researchers can find relevant experiments using keywords and supported filters.
-|SC-07	| Graph Visualization	              | Researchers can view experiment relationships through an interactive graph, zoom in and out, and access experiment details by selecting nodes.
-|SC-08	| Experiment Comparison	            | Researchers can compare two to four experiments and identify differences in their parameters and recorded results.
-|SC-09	| Data Export	                      | Researchers can successfully export a selected branch or the entire experiment tree in the supported file formats.
-|SC-10	| Data Integrity	                  | Experiment records and their relationships remain consistent after creation, editing, branching, deletion, and reloading the project.
-|SC-11	| Input Validation	                | The system rejects invalid inputs and operations, including invalid status transitions, invalid metric values, cyclic relationships, and grid searches exceeding the generation limit.
-|SC-12	| Stakeholder Usability	            | The researcher can complete the main experiment management workflow and understand the lineage and status of experiment records through the application.
+| ID | Success Criteria | Measurement / Expected Outcome |
+|---|---|---|
+| SC-01 | Project Organization | Researchers can create and open separate projects, with experiment records organized under the correct project. |
+| SC-02 | Experiment Record Creation | Researchers can create an experiment with the required information, and every new experiment is automatically assigned Planned status. |
+| SC-03 | Experiment Lineage | Researchers can create child experiments that inherit the correct parent information, while maintaining clear parent-child relationships without creating graph cycles. |
+| SC-04 | Experiment Lifecycle Management | The system supports all five experiment statuses and prevents invalid status transitions. |
+| SC-05 | Result Documentation | Researchers can record multiple numerical metrics, customizable tables, and text-based observations for an experiment. |
+| SC-06 | Experiment Search | Researchers can find relevant experiments using keywords and supported filters. |
+| SC-07 | Graph Visualization | Researchers can view experiment relationships through an interactive graph, zoom in and out, and access experiment details by selecting nodes. |
+| SC-08 | Experiment Comparison | Researchers can compare two to four experiments and identify differences in their parameters and recorded results. |
+| SC-09 | Data Export | Researchers can successfully export a selected branch or the entire experiment tree in the supported file formats. |
+| SC-10 | Data Integrity | Experiment records and their relationships remain consistent after creation, editing, branching, deletion, and reloading the project. |
+| SC-11 | Input Validation | The system rejects invalid inputs and operations, including invalid status transitions, invalid metric values, cyclic relationships, and grid searches exceeding the generation limit. |
+| SC-12 | Stakeholder Usability | The researcher can complete the main experiment management workflow and understand the lineage and status of experiment records through the application. |
