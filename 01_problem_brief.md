@@ -137,6 +137,12 @@ This section describes the requirements from the Researcher's perspective. Each 
 - US-00.2 | Customize Project Information: As a researcher, I want to provide project details such as a due date, colour, and cover image so that I can identify and distinguish my projects easily.
 - US-00.3 | Open an Existing Project: As a researcher, I want to open an existing project so that I can access and manage its experiment records.
 
+*UC-01: Create Experiment*
+- US-01.1 | Create an Experiment: As a researcher, I want to create a new experiment with a title and relevant information so that I can record a planned or upcoming experiment.
+- US-01.2 | Record Experiment Parameters: As a researcher, I want to define experiment parameters, random seed, software version, and algorithm information so that I can maintain reproducibility.
+- US-01.3 | Assign Responsibility: As a researcher, I want to record the person responsible for an experiment so that the assigned person is clearly identified.
+- US-01.4 | Save an Experiment as Planned: As a researcher, I want every newly created experiment to start with Planned status so that experiments can be documented before execution.
+
 *UC-02: Branch Experiment*
 - US-02.1 | Create a Branch: As a researcher, I want to create a new experiment from an existing experiment so that I can explore alternative experimental configurations without recreating all information manually.
 - US-02.2 | Inherit Parent Information: As a researcher, I want the new experiment to inherit the parent's parameters, random seed, software version, and algorithm so that I can maintain a clear relationship between experiments.
