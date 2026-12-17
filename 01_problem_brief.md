@@ -1,159 +1,261 @@
 # 01 Problem Brief: Graph-Based Experimenters' Notebook
 
 **Project:** Final Project Option B
-**Stakeholder:** Prof. Loke (research lead), interviewed for this project
-**Sources:** stakeholder interview recording ("Prof Loke.m4a"); course brief "Final Capstone Briefs (Student Handout)", Option B
-**System:** Experiment Notebook web app
-**Rules for decisions:**
-
-1. What Prof. Loke asked for is a **requirement**. Section 3 lists each one.
-2. Where the interview and the course brief disagree, this brief follows **Prof. Loke**. Section 8 lists every such conflict.
-3. Features Prof. Loke did not ask for are **team additions**, marked **(T)**. They must never break a requirement. Section 4 lists them.
+**System to be built:** Experiment Notebook web app
+**Planned stack:** TypeScript, with Express, Prisma and MySQL on the back end, React with Vite on the front end, and vitest for tests
 
 ---
 
 ## 1. Problem statement
 
-Researchers, mostly in computer science and AI, run many variations of the same experiment. One baseline run is repeated with different parameters, program versions and random seeds, and each variation can lead to further variations. Today these runs live in linear notebooks, spreadsheets or loose files. As a result:
+Researchers in computer science and AI run many versions of the same experiment. They take one baseline run and repeat it with other parameters, program versions and random seeds, and each version can lead to more versions. They keep these runs in linear notebooks, spreadsheets or loose files, which causes five problems:
 
-- **Lineage is lost.** It is hard to see which run was derived from which, and which parameter changed between them.
-- **Planned runs are forgotten.** Experiments that are intended but not yet run have no place to live, and nobody remembers who was supposed to run them.
-- **Results are inconsistent.** Each run records results in a different form: sometimes a single accuracy number, sometimes a table, sometimes free text.
-- **Past work is hard to find.** There is no way to search notes or to ask "which completed runs reached accuracy above 0.9?".
-- **Unfinished runs pollute the record.** Runs that ended without results look the same as finished ones.
+- **Lost lineage.** You can't tell which run came from which, or which parameter changed between two runs.
+- **Forgotten plans.** A run you plan has no place to sit, and the team forgets who should run it.
+- **Mixed result formats.** Each researcher writes results their own way: one accuracy number, a table, or free text.
+- **Slow search and comparison.** You can't search notes, ask "which completed runs reached accuracy above 0.9?", or put two runs next to each other.
+- **Unfinished runs look finished.** A run that ended with no results looks the same as a completed run.
 
-The Experimenters' Notebook records every experiment as a node in a branching graph, tracks each one through a clear lifecycle, and keeps the whole history searchable and downloadable.
+In our Experimenters' Notebook, each experiment is a node in a branching graph with a fixed lifecycle. The researcher can search, compare and export the whole history.
 
-## 2. Stakeholders, users and access
+## 2. Stakeholders and users
 
-| Stakeholder                               | Interest                                                                                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Researcher (primary user, the only actor) | Record runs quickly, branch from earlier runs without retyping parameters, attach results in any format, find old runs.                                             |
-| Prof. Loke (research lead)                | Reproducibility (seed and version recorded), visible lineage, planned work that can be assigned to a person, results downloadable per branch or for the whole tree. |
-| Person in charge                          | The researcher a planned experiment is assigned to. "Person in charge" is a text field on the experiment; it is not a separate account.                             |
+| Stakeholder | Interest |
+|-------------|----------|
+| Researcher (primary user, the only actor) | Record runs fast, branch from older runs without retyping parameters, attach results in any format, find and compare old runs. |
+| Research lead | Reproducibility (seed and version recorded), visible lineage, planned work they can assign, results they can export per branch or for the whole tree. |
+| Assigned researcher | Sees which planned experiments belong to them. "Person in charge" is a text field on the experiment. |
 
-**Access (Prof. Loke):** the notebook is a single-user tool with **no mandatory login**. Anyone with the URL can open the shared notebook and use every experiment feature. There are no passwords or permission levels on the experiments themselves.
+The notebook has no user accounts and no login. The team works in one shared workspace, and everyone sees the same projects. The only setting is appearance.
 
-**Personal accounts (T):** a researcher _may_ register an account to keep private projects. This is optional and never required to use the notebook.
+## 3. Goals
 
-## 3. Requirements from the interview
+1. Keep each research project separate, with a name, description, due date, colour and cover image.
+2. Record each experiment with title, code (for example exp-011), date and time, random seed, software version, algorithm, notes, person in charge, run progress and free-form parameters.
+3. Let the researcher plan experiments ahead: each new experiment starts as **Planned**.
+4. Branch an experiment into a child that **inherits the parent's parameters, seed, version and algorithm**, which the researcher can then change or extend. Grid search creates one branch for each combination of parameter values and seeds.
+5. Track each experiment through five statuses: **Planned, In Progress, Paused, Completed, Abandoned**.
+6. Attach several results to one experiment: metrics (accuracy, F1, AUC, loss or a custom metric), free tables and text attachments.
+7. Show the experiments as an interactive tree (code, title, status colour and a chosen metric on each node; zoom; click for details), plus a graph view and a table view of the same data.
+8. Search by keyword in titles, notes, attachments and tables, with optional combined filters.
+9. Compare 2 to 4 experiments side by side.
+10. Export one branch or the whole tree as a file, and import experiments from Markdown files.
 
-Each row is something Prof. Loke asked for, with the feature that meets it.
+## 4. Scope
 
-| #   | Prof. Loke asked for                                                                                         | Feature in the notebook                                                                                                                | Use case     |
-| --- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| R1  | A general tool, used mainly for CS and AI programs                                                           | Free-form parameters, plus fields for random seed, software version and algorithm                                                      | UC-01        |
-| R2  | Records saved in **JSON**                                                                                    | Every experiment is saved as one JSON file, and experiments can be downloaded as JSON (see Section 7)                                  | UC-01, UC-06 |
-| R3  | **One folder per project**                                                                                   | `storage/projects/<project>/` holds that project's files                                                                               | UC-01        |
-| R4  | **No hard cap** on the number of experiments (typical use is 20 to 30); limited only by system capacity      | No limit on experiments, parameters or results per project                                                                             | All          |
-| R5  | Metadata: **random seed, software version, algorithm notes, title, timestamp/date, person in charge**        | All six are fields of every experiment; dates are set automatically                                                                    | UC-01        |
-| R6  | **Plan future experiments** as unfilled nodes and assign them to a researcher                                | Every new experiment starts as Planned; the person in charge can be set before it runs                                                 | UC-01        |
-| R7  | Built-in metric fields: **accuracy, F1 score, AUC**                                                          | Built-in metric fields, plus any custom metric name                                                                                    | UC-04        |
-| R8  | **Free-form tables and text attachments**; text and tables before images                                     | Several tables and text attachments per experiment; no image attachments                                                               | UC-04        |
-| R9  | **Hierarchical branching**: a child inherits the parent's parameters, which can then be edited or extended   | Branch creates a child with a copy of the parent's parameters, seed, version and algorithm; changed and new parameters are highlighted | UC-02        |
-| R10 | Five statuses: **Planned, In Progress, Completed, Paused, Abandoned**                                        | Lifecycle with exactly these five statuses                                                                                             | UC-03        |
-| R11 | Paused or Abandoned runs can go back to **In Progress**                                                      | Resume (from Paused) and Restart (from Abandoned)                                                                                      | UC-03        |
-| R12 | Completing a run **with no results** marks it **Abandoned**                                                  | Completing without any metric gives Abandoned, with a notice                                                                           | UC-03        |
-| R13 | Past completed runs can be **revised**; no strict locks                                                      | Every field stays editable in every status                                                                                             | UC-04        |
-| R14 | **No automatic timeout or deletion**                                                                         | Experiments never expire or change status by themselves                                                                                | UC-03        |
-| R15 | Results can be **downloaded per branch or for the whole tree**                                               | Download a branch or the whole tree                                                                                                    | UC-06        |
-| R16 | **Graph view** showing node **titles and dates**, with **zoom in/out** and **expanding a node to full view** | Interactive tree: each node shows code, title, date and status colour; zoom and fit controls; clicking a node opens its details        | UC-07        |
-| R17 | **Keyword search in notes**, with optional **combined filters**                                              | Case-insensitive keyword search; filters combined with AND                                                                             | UC-05        |
-| R18 | Single user, **no login**, accessible to anyone with the URL                                                 | Shared notebook opens without login (Section 2)                                                                                        | All          |
+**In scope**
 
-## 4. Team additions (T)
+| Area | Features |
+|------|----------|
+| Projects | Create, open, edit, delete; cover image up to 5 MB |
+| Experiments | Create (always Planned), edit at any status, delete without restore |
+| Branching | Child inherits parent parameters, seed, version and algorithm, then overrides or adds; grid search over parameter values and 1, 3 or 5 seeds (100 runs max) |
+| Lifecycle | Start, pause, resume, abandon, restart, complete; complete with no metrics gives Abandoned |
+| Results | Metrics (accuracy, F1, AUC, loss, custom; interim or final), free tables, text attachments; several per experiment |
+| Search | Keyword in title, notes, attachments and tables (case-insensitive); filters by status, person in charge, date range, metric condition, parameter condition |
+| Export and import | One branch as CSV or Markdown; whole tree as CSV, JSON or Markdown; import `.md` files (2 MB each, 200 files at most) |
+| Graph view | Tree with code, title, status colour and metric on each node; zoom; click to highlight path and open details; graph and table views |
+| Compare | 2 to 4 experiments side by side; differing values and best metric marked; metric charts; "only differences" option |
 
-These were not asked for in the interview. They support the requirements above and do not change any of them.
+**Out of scope**
 
-| Addition                                                                                                                                                                             | Why                                                                                    | Use case (T additions have none) |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | -------------------------------- |
-| Project details: description, due date, colour, cover image (up to 5 MB)                                                                                                             | Tell projects apart at a glance                                                        | (none)                           |
-| Experiment code (for example `exp-011`), run progress (0–100 %), interim metrics                                                                                                     | Refer to runs briefly; follow long runs                                                | UC-01, UC-04                     |
-| Extra built-in metric: **loss**                                                                                                                                                      | Common in ML training                                                                  | UC-04                            |
-| **Grid search:** one branch per combination of parameter values and 1, 3 or 5 seeds, at most 100 runs per action                                                                     | Plan many related runs at once (R6, R9)                                                | (none)                           |
-| Extra search fields and filters: titles, tables and attachments as well as notes; filters by status, person in charge, date range, metric condition, parameter condition; sort order | Answer questions like "which completed runs reached accuracy above 0.9?" (extends R17) | UC-05                            |
-| Extra download formats: CSV and Markdown, besides JSON                                                                                                                               | Open results in a spreadsheet or read them as text                                     | (none)                           |
-| Import experiments from Markdown files                                                                                                                                               | Bring in notes written outside the app                                                 | (none)                           |
-| Graph and table views of the same experiments; a metric shown on each node                                                                                                           | Other ways to read the tree (extends R16)                                              | UC-07                            |
-| **Compare** 2 to 4 experiments side by side, with differing values and the best metric marked                                                                                        | Decide which run to branch from next                                                   | (none)                           |
-| Delete an experiment (no restore)                                                                                                                                                    | Remove mistakes                                                                        | (none)                           |
-| Optional personal accounts                                                                                                                                                           | Keep private projects (Section 2)                                                      | (none)                           |
-
-## 5. Scope
-
-**In scope (first version):** every requirement in Section 3 and every addition in Section 4.
-
-**Out of scope (first version):**
-
-- Image or chart attachments on experiments (Prof. Loke: text and tables first).
-- Sharing projects between accounts, roles or permissions.
-- Automatic expiry, timeouts or auto-locking of experiments (R14).
+- Image or chart attachments on experiments. Attachments are text and tables only.
+- User accounts, login, roles and permissions. The team shares one workspace.
+- Notifications and reminders, such as daily summaries, deadline reminders or chat-bot messages.
+- Automatic expiry, timeouts or auto-locking of experiments.
 - Restore or undo after delete.
-- Running experiments from the app; the notebook only records them.
+- Running experiments from the app. The notebook only records them.
 
-## 6. Domain invariants
+## 5. Domain invariants
 
-These rules must hold at all times. Each one is owned by a class and has at least one test that fails if the rule is removed.
+These rules must hold at all times. Each rule gets at least one test that fails if someone removes the rule.
 
-| ID  | Invariant                                                                                                                                                                                                                                     | Source   | Owned by                                             | What happens otherwise                                                                |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| I1  | Status changes only follow the lifecycle: Planned → In Progress or Abandoned; In Progress → Paused, Completed or Abandoned; Paused → In Progress or Abandoned; Abandoned → In Progress. Completed is final.                                   | R10, R11 | `ExperimentNode.transitionTo()`, `TRANSITIONS` table | The change is rejected (`IllegalTransitionError`) and the status stays the same.      |
-| I2  | An experiment completed without at least one metric becomes **Abandoned**, never Completed.                                                                                                                                                   | R12      | `ExperimentNode.transitionTo()`, `hasMetrics`        | The status becomes Abandoned and the researcher is told why (`NO_RESULTS_ABANDONED`). |
-| I3  | Every new experiment starts as **Planned**. A branched child gets a copy of the parent's parameters, seed, version and algorithm at the moment of branching; results are not copied, and later changes to the parent do not affect the child. | R6, R9   | `ExperimentNode.branchChild()`                       | (none)                                                                                |
-| I4  | Parent-child links never form a cycle, and a node is never its own parent.                                                                                                                                                                    | R9       | `ExperimentGraph.link()`                             | The link is rejected (`CycleDetectedError`).                                          |
-| I5  | Every experiment has a non-empty title; the random seed, if given, is a whole number; progress is 0 to 100; metric values are finite numbers.                                                                                                 | R5, R7   | `ExperimentNode`                                     | Nothing is saved and the reason is shown.                                             |
-| I6  | A grid search has at least one parameter with at least one value and creates at most 100 experiments per action.                                                                                                                              | (T)      | `experimentService` (grid)                           | Nothing is created and the reason is shown.                                           |
-| I7  | The execution time is set the first time an experiment is started and is not overwritten by later resumes. The completion time is set when it is completed and is read-only afterwards.                                                       | R5       | `ExperimentNode.transitionTo()`, `updateFields()`    | Changing the completion time is rejected (`CompletedAtLockedError`).                  |
-| I8  | Editing details, parameters and results is allowed in **every** status, including Completed.                                                                                                                                                  | R13      | (no lock exists by design)                           | (none)                                                                                |
-| I9  | Deleting an experiment removes it and its links; its children are kept and become roots if they have no other parent.                                                                                                                         | (T)      | `ExperimentGraph.removeNode()`                       | (none)                                                                                |
+| ID | Invariant | What happens otherwise |
+|----|-----------|------------------------|
+| I1 | Status changes follow the lifecycle only: Planned to In Progress or Abandoned; In Progress to Paused, Completed or Abandoned; Paused to In Progress or Abandoned; Abandoned to In Progress. Completed is final. | The system rejects the change and the status stays the same. |
+| I2 | If the researcher completes an experiment that has no metric, it becomes **Abandoned**, never Completed. | The system sets the status to Abandoned and tells the researcher why. |
+| I3 | Each new experiment starts as **Planned**. A branched child also gets a copy of the parent's parameters, seed, version and algorithm at the moment of branching. The child gets no results, and later changes to the parent don't affect it. | (none) |
+| I4 | Parent-child links never form a cycle. A new child always goes under an existing experiment. | The system rejects the link. |
+| I5 | Each experiment has a title; the random seed, if given, is a whole number; progress is 0 to 100; metric values are numbers; a project has a name; a cover image is 5 MB or smaller. | The system saves nothing and shows the reason. |
+| I6 | A grid search has at least one parameter with at least one value and creates 100 experiments at most. | The system creates nothing and shows the reason. |
+| I7 | The system sets the execution time the first time the researcher starts an experiment, and later resumes don't overwrite it. It sets the completion time on completion, sets progress to 100, and nobody can edit the completion time after that. | (none) |
+| I8 | The researcher can edit details, parameters and results in any status, Completed included. | (none) |
+| I9 | Deleting an experiment removes it and its links but keeps its children. | (none) |
 
-## 7. Data flow and persistence
+## 6. Persistence rules
 
-**Main storage: MySQL (team decision).** Prof. Loke asked for JSON and one folder per project (R2, R3) but did not name a database. The team keeps MySQL (through Prisma) as the main store because it makes search, filtering and safe concurrent writes simple. JSON is used at every step of the flow:
+- **Database:** MySQL through Prisma. It will store projects, experiments and the parent-child edges between experiments.
+- **File mirror:** the system will also write each experiment as plain, readable files, one folder per project:
 
-```
-Researcher (web UI)
-   │  experiment data sent as JSON
-   ▼
-REST API (/api) ──► domain checks (ExperimentNode, ExperimentGraph)
-   │
-   ├─► 1. MySQL (main storage)
-   │      projects, experiments and parent-child edges;
-   │      parameters, metrics, tables and attachments are JSON columns
-   │
-   └─► 2. JSON file per experiment, one folder per project (R2, R3)
-          storage/projects/<project-slug>/exp-001.json
-          storage/projects/<project-slug>/exp-001.md   (readable copy, T)
-   │
-   ▼
-Download: JSON for one branch or the whole tree (R15); CSV and Markdown (T)
-```
+  ```
+  storage/
+    projects/
+      <project-slug>/
+        exp-001.md     # YAML front matter with every field, then notes, attachments and tables
+        exp-001.json   # the same experiment as one JSON object
+  ```
 
 - **Experiment fields:** id, code, title, status, algorithm, software version, random seed, person in charge, progress, notes, parameters, metrics (with interim flag), tables, attachments, created, executed and completed times, and parent and child links.
-- **When data is written:** every successful change is saved immediately to MySQL and to the experiment's JSON (and Markdown) file. A failed check writes nothing.
-- **Deletion:** deleting an experiment removes its record, its links and its files; its children stay. Deleting a project removes all of its experiments and its folder. There is no restore.
+- **When data is written:** the system saves each valid change to the database and the experiment's mirror files at once. If validation fails, it writes nothing.
+- **Deletion:** deleting an experiment removes its record, its links and its files; its children stay. Deleting a project removes all its experiments and files. There is no restore.
 - **Loading:** opening a project reads its experiments and edges and rebuilds the full graph.
-- **Limits:** no fixed cap on experiments, parameters or results (R4); the only limit is the server's storage capacity. A single grid search creates at most 100 runs but can be repeated.
-- **Access:** only the service layer reads or writes stored data. The UI never touches the database or files directly.
+- **Limits:** no fixed cap on experiments per project (a normal project has 20 to 30); one grid search creates 100 at most.
+- **Access:** one storage layer reads and writes stored data. The user interface never touches the database or files.
 
-## 8. Decisions where the interview overrides the course brief
+## 7. Use Cases & Requirements
 
-| #   | Topic                     | Course brief                                                  | Prof. Loke (adopted)                                                                                                                             | Reason and impact                                                                                                                                                 |
-| --- | ------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Storage format            | One `.md` file per node with YAML front matter                | Records saved as **JSON**, one folder per project. The team stores them in MySQL and writes one `.json` file (plus a `.md` copy) per experiment. | R2, R3. The `.md` copy still meets the brief's "one readable file per node". MySQL is a team decision (Section 7).                                                |
-| 2   | Editing after Completed   | Parameters become immutable; new parameters require branching | All fields stay editable in every status; only the completion time is locked                                                                     | R13: strict locks are unnecessary and past runs must be revisable. The lost guard is replaced by I1, I2, I4 and I5, so at least three tested guards remain.       |
-| 3   | Number of statuses        | 4: Planned, In Progress, Completed, Abandoned                 | 5: adds **Paused**                                                                                                                               | R10. Still meets "at least 4 states".                                                                                                                             |
-| 4   | Leaving Abandoned         | Terminal                                                      | Abandoned can return to In Progress; Completed stays final                                                                                       | R11.                                                                                                                                                              |
-| 5   | Finishing without results | Transition to Completed is rejected                           | The experiment becomes **Abandoned** automatically                                                                                               | R12. Still a tested guard (I2): with the rule removed, the test expecting Abandoned fails.                                                                        |
-| 6   | Graph shape               | DAG; a node may have many parents                             | **Hierarchical branching** with parameter inheritance                                                                                            | R9. In the UI an experiment is either a root or branched from one parent. The model still accepts an extra parent through the API, so the cycle guard (I4) stays. |
-| 7   | Login                     | (not specified)                                               | **No mandatory login**; anyone with the URL can use the notebook                                                                                 | R18. Personal accounts are an optional addition (T).                                                                                                              |
-| 8   | Domain focus              | General empirical experiments                                 | General, but mainly CS/AI                                                                                                                        | R1, R5, R7: adds random seed, software version, algorithm, person in charge, and accuracy, F1 and AUC fields.                                                     |
+- **7.1 Use Case Overview**
+The Experimenters' Notebook provides a set of functions that allow researchers to organize projects, create and manage experiments, track experiment progress, explore experiment relationships, and analyze experimental results.
 
-Everything the interview did not address follows the course brief: PlantUML diagrams, the milestone and Git-tag workflow, automated tests, and a UI that delegates all business logic to the service layer. The app is built in TypeScript: Express, Prisma and MySQL on the back end, React with Vite on the front end, and Vitest for tests.
+The primary actor is the Researcher, who interacts with the system through a shared workspace. The system does not require user accounts or login. The person responsible for an experiment is recorded as a text field rather than a separate system user.
 
-## 9. Related artifacts
+The following table summarizes the use cases represented in the Use Case Diagram.
 
-- `02_use_cases.md`, `02_use_case_diagram.puml`: use cases UC-01 to UC-07 (Prof. Loke's requirements only)
-- `03_crc_cards.md`: CRC cards for the domain and service classes
-- `04_class_diagram_simple.puml`: the classes named in Sections 6 and 7
-- `07_test_plan.md`: tests for every invariant in Section 6
+|ID	    | Use Case	                        | Description
+|UC-00	| Create / Open Project	            | Create a new research project or open an existing project. Each project maintains its own experiment records.
+|UC-01	| Create Experiment	                | Create a new experiment record with its initial information and save it with Planned status.
+|UC-02	| Branch Experiment	                | Create a child experiment based on an existing experiment, inheriting its parameters and selected metadata.
+|UC-03	| Change Experiment Status	        | Manage the experiment lifecycle by starting, pausing, resuming, abandoning, or completing an experiment.
+|UC-04	| Edit Experiment & Record Results	| Update experiment information and record experimental results, including metrics, tables, and text.
+|UC-05	| Search Experiments	              | Find experiments using keywords and available filters.
+|UC-06	| Export Branch or Tree	            | Export an individual experiment branch or the entire experiment tree into supported file formats.
+|UC-07	| View Experiment Graph	            | Explore experiment relationships through a graph visualization, including zooming and opening experiment details.
+|UC-08	| Delete Experiment	                | Permanently delete an experiment record while preserving its descendants.
+|UC-09	| Compare Experiments	              | Compare two to four experiments side by side to identify differences in parameters and results.
+
+Some use cases also contain optional or conditional extensions:
+- Assign Person in Charge extends UC-01 when the researcher wants to assign responsibility during experiment creation.
+- Grid Search extends UC-02 when the researcher wants to generate multiple experiment branches from parameter combinations.
+- Auto-Abandon When Completed Without Results extends UC-03 when an experiment is completed without any numerical metric.
+- Combine Filters extends UC-05 when the researcher wants to apply multiple search conditions simultaneously.
+
+- **7.2 User Stories**
+This section describes the requirements from the Researcher's perspective. Each use case may contain multiple user stories to represent different needs or actions within the same functionality.
+
+*UC-00: Create / Open Project*
+- US-00.1 | Create a Project: As a researcher, I want to create a new project with a project name and description so that I can organize experiments under a specific research topic.
+- US-00.2 | Customize Project Information: As a researcher, I want to provide project details such as a due date, colour, and cover image so that I can identify and distinguish my projects easily.
+- US-00.3 | Open an Existing Project: As a researcher, I want to open an existing project so that I can access and manage its experiment records.
+
+*UC-02: Branch Experiment*
+- US-02.1 | Create a Branch: As a researcher, I want to create a new experiment from an existing experiment so that I can explore alternative experimental configurations without recreating all information manually.
+- US-02.2 | Inherit Parent Information: As a researcher, I want the new experiment to inherit the parent's parameters, random seed, software version, and algorithm so that I can maintain a clear relationship between experiments.
+- US-02.3 | Modify Inherited Parameters: As a researcher, I want to modify inherited parameters or add new ones so that I can test different experimental configurations.
+- US-02.4 | Generate Multiple Branches: As a researcher, I want to use grid search to generate multiple experiment branches from different parameter combinations and random seeds so that I can explore several configurations efficiently.
+
+*UC-03: Change Experiment Status*
+- US-03.1 | Start an Experiment: As a researcher, I want to change a Planned experiment to In Progress when I begin executing it so that its current lifecycle status is accurately recorded.
+- US-03.2 | Pause an Experiment: As a researcher, I want to pause an experiment when execution is temporarily interrupted so that I can resume it later.
+- US-03.3 | Resume an Experiment: As a researcher, I want to resume a Paused or Abandoned experiment so that I can continue working on it.
+- US-03.4 | Abandon an Experiment: As a researcher, I want to mark an experiment as Abandoned when I decide not to continue it so that its outcome is clearly documented.
+- US-03.5 | Complete an Experiment: As a researcher, I want to complete an experiment after recording its results so that its execution can be marked as finished.
+
+*UC-04: Edit Experiment & Record Results*
+- US-04.1 | Edit Experiment Information: As a researcher, I want to update experiment details, parameters, and notes so that I can correct or improve existing records.
+- US-04.2 | Record Numerical Metrics: As a researcher, I want to record numerical results such as Accuracy, F1 Score, AUC, Loss, or custom metrics so that I can evaluate experiment performance.
+- US-04.3 | Record Tables: As a researcher, I want to attach customizable tables to an experiment so that I can document structured experimental outputs.
+- US-04.4 | Record Text Results: As a researcher, I want to add text attachments containing additional observations or explanations so that I can preserve important findings.
+- US-04.5 | Update Completed Experiments: As a researcher, I want to correct information and results even after an experiment is completed so that the record remains accurate when corrections are necessary.
+
+*UC-05: Search Experiments*
+- US-05.1 | Search by Keyword: As a researcher, I want to search experiments using keywords so that I can quickly find relevant experiment records.
+- US-05.2 | Filter by Status and Responsibility: As a researcher, I want to filter experiments by status and person in charge so that I can find experiments with specific progress or responsibilities.
+- US-05.3 | Filter by Date: As a researcher, I want to filter experiments by date range so that I can review experiments conducted during a specific period.
+- US-05.4 | Filter by Metrics and Parameters: As a researcher, I want to search based on metric values and parameter conditions so that I can identify experiments that meet specific criteria.
+- US-05.5 | Combine Search Filters: As a researcher, I want to combine multiple filters so that I can narrow down search results more precisely.
+
+*UC-06: Export Branch or Tree*
+- US-06.1 | Export an Experiment Branch: As a researcher, I want to export a selected experiment branch so that I can share or archive a specific experiment lineage.
+- US-06.2 | Export the Entire Experiment Tree: As a researcher, I want to export the entire experiment tree so that I can preserve the complete history of a research project.
+- US-06.3 | Select an Export Format: As a researcher, I want to export experiment records in supported formats such as CSV, JSON, or Markdown so that I can use the data in other tools or for documentation.
+
+*UC-07: View Experiment Graph*
+- US-07.1 | View Experiment Relationships: As a researcher, I want to view experiments as a graph so that I can understand how experiments are connected through parent-child relationships.
+- US-07.2 | Zoom the Graph: As a researcher, I want to zoom in and out of the graph so that I can explore projects containing many experiment nodes.
+- US-07.3 | Open Experiment Details: As a researcher, I want to select a graph node and view its details so that I can inspect its parameters, status, and results.
+- US-07.4 | Identify Experiment Information: As a researcher, I want to see experiment codes, titles, and status indicators on graph nodes so that I can identify experiments quickly.
+
+*UC-08: Delete Experiment*
+- US-08.1 | Delete an Experiment: As a researcher, I want to permanently delete an experiment record so that I can remove records that are no longer needed.
+- US-08.2 | Preserve Descendant Experiments: As a researcher, I want descendant experiments to remain available after deleting a parent experiment so that other experiment records are not unintentionally lost.
+
+*UC-09: Compare Experiments*
+- US-09.1 | Select Experiments for Comparison: As a researcher, I want to select two to four experiments for comparison so that I can evaluate different experimental configurations.
+- US-09.2 | Compare Parameters and Results: As a researcher, I want to compare experiment parameters and results side by side so that I can identify which configurations differ.
+- US-09.3 | Highlight Differences: As a researcher, I want the system to highlight differences between selected experiments so that I can identify important changes more easily.
+- US-09.4 | Evaluate Metric Performance: As a researcher, I want to compare numerical metrics so that I can identify which experiment performs better based on the selected metric.
+
+- **7.3 Acceptance Criteria**
+The following acceptance criteria provide high-level conditions for determining whether the main use cases work as expected.
+
+|Use Case   | Acceptance Criteria
+|UC-00	    | A researcher can create a project with a valid name and open an existing project to access its experiments.
+|UC-01	    | A researcher can create an experiment with a valid title, enter its metadata and parameters, and save it with Planned status.
+|UC-02	    | A researcher can branch an existing experiment, and the child receives the correct inherited information without inheriting the parent's results. Invalid or excessive grid search requests are rejected.
+|UC-03	    | A researcher can perform valid lifecycle transitions. Invalid transitions are rejected, and completing an experiment without numerical metrics results in Abandoned status.
+|UC-04	    | A researcher can edit experiment details and record multiple metrics, tables, and text results. Completed experiments remain editable without changing their status or completion timestamp.
+|UC-05	    | A researcher can search by keyword and apply multiple filters to narrow down the experiment results.
+|UC-06	    | A researcher can export a selected branch or the entire experiment tree in the supported formats while preserving relevant experiment information and relationships.
+|UC-07	    | A researcher can view the experiment graph, zoom in and out, and select a node to inspect its details.
+|UC-08	    | A researcher can permanently delete an experiment, while its descendant experiments remain available.
+|UC-09	    | A researcher can compare two to four experiments side by side and identify differences in their parameters and results.
+
+## 8. Proposed Solution & Workflow
+
+- *8.1 Proposed Solution*
+The proposed solution is a web-based application called Experiment Notebook, a Graph-Based Experimenters' Notebook, designed to help researchers organize, track, and analyze their research experiments in a structured environment.
+
+Unlike traditional notebooks or spreadsheets that store experiment records in a linear format, Experiment Notebook represents each experiment as an individual node within a directed graph. Each node contains its own experiment information, including metadata, parameters, lifecycle status, and recorded results. Parent-child relationships between nodes allow researchers to trace how an experiment evolves from an initial baseline into multiple variations.
+
+The system provides the following core capabilities:
+1. Project Organization: Researchers can create and manage separate research projects, with each project maintaining its own experiment records.
+2. Experiment Management: Researchers can create planned experiments, record experiment metadata and parameters, update existing records, and manage experiment results.
+3. Experiment Branching: Researchers can create new experiments from existing ones. Child experiments inherit selected information from their parents, allowing researchers to modify parameters without manually re-entering all information.
+4. Lifecycle Management: Researchers can track experiment progress through five statuses: Planned, In Progress, Paused, Completed, and Abandoned.
+5. Result Documentation: Researchers can record multiple numerical metrics, customizable tables, and text-based observations for each experiment.
+6. Graph Visualization: Researchers can explore experiment relationships through an interactive graph and access individual experiment details by selecting a node.
+7. Search and Comparison: Researchers can locate experiments using keywords and filters, then compare selected experiments to identify differences in parameters and results.
+8. Data Export: Researchers can export an individual experiment branch or an entire experiment tree into supported file formats for documentation and further analysis.
+Experiment Notebook focuses on experiment documentation and management rather than experiment execution. It does not train models, execute algorithms, schedule computing resources, or automatically collect experiment outputs. Researchers remain responsible for running experiments externally and manually recording their results in the application.
+
+- *8.2 System Workflow*
+The general system workflow describes how a researcher interacts with Experiment Notebook, from creating a research project to managing and reviewing experiment records.
+
+- Step 1: Create or Open a Project
+The researcher creates a new project or opens an existing one. Each project acts as an independent workspace containing its own experiment records.
+- Step 2: Create an Experiment
+The researcher creates an experiment by entering its title, metadata, parameters, and other relevant information. The system automatically assigns a unique identifier and sets the initial status to Planned.
+- Step 3: Assign Responsibility and Plan the Experiment
+The researcher may record the person responsible for carrying out the experiment. The experiment can remain in Planned status until the researcher is ready to begin execution.
+- Step 4: Start and Execute the Experiment
+When execution begins, the researcher changes the experiment status to In Progress. The actual experiment is performed outside Experiment Notebook using external tools or computing environments.
+- Step 5: Record Experiment Results
+After or during execution, the researcher records the experiment's results. These may include numerical metrics, structured tables, and text-based observations. The researcher can also update notes and progress information.
+- Step 6: Update Experiment Status
+The researcher updates the experiment status according to its progress. An experiment may be paused, resumed, abandoned, or completed. Completion requires at least one numerical metric; otherwise, the system automatically changes its status to Abandoned.
+- Step 7: Branch an Existing Experiment
+When the researcher wants to explore another configuration, they can create a child experiment from an existing experiment. The child inherits the parent's parameters, random seed, software version, and algorithm, but does not inherit its results. The researcher can then modify or add parameters. Grid Search can also be used to generate multiple branches from different parameter combinations.
+- Step 8: Search, Explore, and Compare Experiments
+The researcher can search experiment records using keywords and filters, explore their relationships through the graph view, and compare two to four experiments side by side to identify differences in configurations and results.
+- Step 9: Export Experiment Records
+Finally, the researcher can export a selected experiment branch or the entire experiment tree in supported formats for documentation, reporting, backup, or further analysis.
+
+## 9. Success Criteria
+
+The success of Experiment Notebook will be evaluated based on whether the system can address the main problems identified during the stakeholder interview and provide the expected experiment management capabilities.
+
+The following criteria define the expected outcomes of the project.
+
+|ID     |	Success Criteria	                | Measurement / Expected Outcome
+|SC-01  |	Project Organization	            | Researchers can create and open separate projects, with experiment records organized under the correct project.
+|SC-02	| Experiment Record Creation	      | Researchers can create an experiment with the required information, and every new experiment is automatically assigned Planned status.
+|SC-03	| Experiment Lineage	              | Researchers can create child experiments that inherit the correct parent information, while maintaining clear parent-child relationships without creating graph cycles.
+|SC-04	| Experiment Lifecycle Management	  | The system supports all five experiment statuses and prevents invalid status transitions.
+|SC-05	| Result Documentation	            | Researchers can record multiple numerical metrics, customizable tables, and text-based observations for an experiment.
+|SC-06	| Experiment Search	                | Researchers can find relevant experiments using keywords and supported filters.
+|SC-07	| Graph Visualization	              | Researchers can view experiment relationships through an interactive graph, zoom in and out, and access experiment details by selecting nodes.
+|SC-08	| Experiment Comparison	            | Researchers can compare two to four experiments and identify differences in their parameters and recorded results.
+|SC-09	| Data Export	                      | Researchers can successfully export a selected branch or the entire experiment tree in the supported file formats.
+|SC-10	| Data Integrity	                  | Experiment records and their relationships remain consistent after creation, editing, branching, deletion, and reloading the project.
+|SC-11	| Input Validation	                | The system rejects invalid inputs and operations, including invalid status transitions, invalid metric values, cyclic relationships, and grid searches exceeding the generation limit.
+|SC-12	| Stakeholder Usability	            | The researcher can complete the main experiment management workflow and understand the lineage and status of experiment records through the application.
